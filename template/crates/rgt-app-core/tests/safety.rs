@@ -5,12 +5,11 @@
 //! ends the whole process. The safe API turns each of these into something
 //! Rust can see: a type rule, an `Err`, or a normal panic before Goose runs.
 
-use std::mem::{align_of, size_of};
 use std::panic;
 use std::process::Command;
 use std::thread;
 
-use rgt_app_core::{Goose, MAX_PRIMES_N, StartError, Summary, ffi, reference, testing::with_goose};
+use rgt_app_core::{Goose, MAX_PRIMES_N, StartError, Totals, ffi, testing::with_goose};
 
 #[test]
 fn start_twice_is_rejected() {
@@ -59,37 +58,13 @@ fn oversized_input_panics_in_rust() {
 #[test]
 fn empty_inputs_are_safe() {
     with_goose(|goose| {
-        goose.saxpy(&mut [], &[], 2.0);
-        assert_eq!(goose.fnv1a(&[]), 14_695_981_039_346_656_037);
-        assert!(goose.summary(&[]).is_none());
         assert_eq!(goose.count_primes(0), 0);
-        assert_eq!(goose.records_checksum(0, 1), 0);
-        assert_eq!(goose.tree_checksum(0, 1), 0);
-    });
-}
-
-#[test]
-fn packed_layout_matches_goose() {
-    assert_eq!(size_of::<Summary>(), 28);
-    assert_eq!(align_of::<Summary>(), 1);
-    // Values that would come back scrambled if any field were misaligned.
-    let xs = [
-        f64::MIN_POSITIVE,
-        -0.0,
-        1e300,
-        f64::from_bits(0x0123_4567_89AB_CDEF),
-    ];
-    with_goose(|goose| {
-        let g = goose.summary(&xs).expect("not empty");
-        let r = reference::summary(&xs).expect("not empty");
-        let (gc, gmin, gmax, gmean) = (g.count, g.min, g.max, g.mean);
-        let (rc, rmin, rmax, rmean) = (r.count, r.min, r.max, r.mean);
-        assert_eq!(gc, 4);
-        assert_eq!(
-            (gc, gmin.to_bits(), gmax.to_bits()),
-            (rc, rmin.to_bits(), rmax.to_bits())
-        );
-        assert_eq!(gmean.to_bits(), rmean.to_bits());
+        goose.saxpy(&mut [], &[], 2.0);
+        assert!(goose.summary(&[]).is_none());
+        let mut totals = Totals::default();
+        goose.accumulate(&mut totals, &[]);
+        let (count, sum) = (totals.count, totals.sum);
+        assert_eq!((count, sum.to_bits()), (0, 0.0f64.to_bits()));
     });
 }
 

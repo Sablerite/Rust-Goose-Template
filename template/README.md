@@ -21,23 +21,12 @@ in debug and release builds, and audits the dependencies.
 
 ## Where things are
 
-- `crates/rgt-app/`: the Rust program.
-- `crates/rgt-app-core/goose/kernels/`: the Goose code.
-- `crates/rgt-app-core/goose/bridge/lib.goose`: the Goose functions Rust can call.
-- `crates/rgt-app-core/src/lib.rs`: the safe Rust API over them.
-- `assets/`: files the program loads while running (textures, audio,
-  fonts, shaders, models).
-- `config/`: default settings that ship with the program.
-- `data/`: sample and test inputs.
-- `platform/`: per-OS packaging such as app icons and installer files.
-
-Each of those folders has a README saying what belongs there.
-[docs/CONVENTIONS.md](docs/CONVENTIONS.md) covers file naming, formats,
-and how the parts connect.
-
-The [manual](docs/MANUAL.md) covers how the two languages meet, how to add
-a Goose function step by step, the safety and speed rules, what the tests
-prove, and a command reference for Rust, Cargo and Goose.
+The Goose code is in `crates/rgt-app-core/goose/`, the safe Rust API over
+it in `crates/rgt-app-core/src/lib.rs`, and the program in
+`crates/rgt-app/`. The [manual](docs/MANUAL.md) shows the full layout, how
+the two languages meet, how to add a Goose function, the safety and speed
+rules, and a command reference. [The conventions guide](docs/CONVENTIONS.md)
+covers where new files go, how to name them, and how the parts connect.
 
 ## Requirements
 

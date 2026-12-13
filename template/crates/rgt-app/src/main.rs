@@ -3,7 +3,7 @@
 
 use std::process::ExitCode;
 
-use rgt_app_core::{Goose, reference};
+use rgt_app_core::{Goose, Totals};
 
 fn main() -> ExitCode {
     let goose = match Goose::start() {
@@ -14,6 +14,7 @@ fn main() -> ExitCode {
         }
     };
     println!("{}", goose.version());
+    println!("primes up to 1,000,000: {}", goose.count_primes(1_000_000));
 
     let x: Vec<f64> = (0..1_000_000)
         .map(|i| f64::from(i % 1000) * 0.001)
@@ -23,15 +24,12 @@ fn main() -> ExitCode {
     let summary = goose.summary(&y).expect("y is not empty");
     let (count, min, max, mean) = (summary.count, summary.min, summary.max, summary.mean);
     println!("saxpy over {count} values: min {min}, max {max}, mean {mean:.6}");
-    println!("primes up to 1,000,000: {}", goose.count_primes(1_000_000));
 
-    // The same work in plain Rust, as a check that both sides agree.
-    let mut check = vec![1.0; x.len()];
-    reference::saxpy(&mut check, &x, 0.5);
-    if y != check {
-        eprintln!("error: Goose and Rust disagree");
-        return ExitCode::FAILURE;
+    let mut totals = Totals::default();
+    for chunk in y.chunks(250_000) {
+        goose.accumulate(&mut totals, chunk);
     }
-    println!("Goose and Rust agree.");
+    let (count, sum) = (totals.count, totals.sum);
+    println!("running totals over {count} values: sum {sum:.3}");
     ExitCode::SUCCESS
 }

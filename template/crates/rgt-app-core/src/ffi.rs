@@ -6,7 +6,8 @@
 //! deliberately bypass the safe API, and code that needs an export before
 //! a wrapper exists. Prefer the [`Goose`](crate::Goose) methods.
 //!
-//! Structs are `#[repr(C, packed)]`, matching Goose's one-byte packing.
+//! Structs are `#[repr(C, packed)]`, matching Goose's one-byte packing, and
+//! the build checks each one's size and field offsets against the header.
 //! Read their fields by value (`let n = s.count;`): taking a reference to a
 //! field of a packed struct is a compile error, because it could be
 //! unaligned.
@@ -27,17 +28,3 @@
 )]
 
 include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
-
-#[cfg(test)]
-mod tests {
-    use super::Summary;
-    use std::mem::{align_of, size_of};
-
-    /// Goose packs structs to one byte: `u32` + 3 * `f64` is 28 bytes, not
-    /// the 32 a normal C struct would take.
-    #[test]
-    fn summary_is_packed() {
-        assert_eq!(size_of::<Summary>(), 28);
-        assert_eq!(align_of::<Summary>(), 1);
-    }
-}

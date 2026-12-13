@@ -49,43 +49,17 @@ function Stop-WithError([string]$Message) {
 
 # --- The name ---------------------------------------------------------------
 
-if ($Name -cnotmatch '^[a-z][a-z0-9]*(-[a-z0-9]+)*$') {
-    Stop-WithError ("'{0}' is not a valid project name. Use lowercase letters, digits and single hyphens, starting with a letter (for example: my-app)." -f $Name)
+# The name rules ship with every project (for `just rename-app`), so the
+# generator loads the same file instead of keeping its own copy.
+$nameRules = Join-Path $templateDir 'scripts\project-name.ps1'
+if (-not (Test-Path $nameRules)) {
+    Stop-WithError ("the name rules are missing: {0}" -f $nameRules)
 }
-if ($Name.Length -gt 48) {
-    Stop-WithError 'the project name is longer than 48 characters.'
-}
-$snake = $Name.Replace('-', '_')
-$title = ($Name.Split('-') | ForEach-Object { $_.Substring(0, 1).ToUpper() + $_.Substring(1) }) -join ' '
-
-# Names that would break Rust, Goose, C or Windows somewhere in the project.
-$reserved = @(
-    # Rust keywords, strict and reserved
-    'as', 'async', 'await', 'break', 'const', 'continue', 'crate', 'dyn', 'else', 'enum', 'extern',
-    'false', 'fn', 'for', 'if', 'impl', 'in', 'let', 'loop', 'match', 'mod', 'move', 'mut', 'pub',
-    'ref', 'return', 'self', 'static', 'struct', 'super', 'trait', 'true', 'type', 'unsafe', 'use',
-    'where', 'while', 'abstract', 'become', 'box', 'do', 'final', 'gen', 'macro', 'override', 'priv',
-    'try', 'typeof', 'unsized', 'virtual', 'yield',
-    # Rust's own crates
-    'core', 'std', 'alloc', 'test', 'proc_macro',
-    # Goose keywords and the template's fixed names
-    'import', 'namespace', 'export', 'simd', 'recursive', 'var', 'pad', 'reusable', 'guard', 'defer',
-    'block', 'null', 'bool', 'varint', 'thread_fn', 'goose', 'kernels', 'bridge', 'main',
-    'i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'f32', 'f64',
-    # Goose standard library modules
-    'dictionary', 'vec', 'math', 'os', 'binary', 'base64', 'csv', 'json', 'regex', 'audio', 'gfx',
-    'physics', 'ui', 'ffi', 'rng',
-    # C keywords
-    'auto', 'case', 'char', 'default', 'double', 'float', 'goto', 'int', 'long', 'register',
-    'short', 'signed', 'sizeof', 'switch', 'typedef', 'union', 'unsigned', 'void', 'volatile',
-    'inline', 'restrict',
-    # Windows device names, which cannot be folder names
-    'con', 'prn', 'aux', 'nul', 'com1', 'com2', 'com3', 'com4', 'com5', 'com6', 'com7', 'com8',
-    'com9', 'lpt1', 'lpt2', 'lpt3', 'lpt4', 'lpt5', 'lpt6', 'lpt7', 'lpt8', 'lpt9'
-)
-if ($reserved -contains $snake -or $snake.StartsWith('gs_')) {
-    Stop-WithError ("'{0}' is a name Rust, Goose, C or Windows reserves. Pick another name." -f $Name)
-}
+. $nameRules
+$nameProblem = Test-ProjectName $Name
+if ($nameProblem) { Stop-WithError $nameProblem }
+$snake = ConvertTo-SnakeName $Name
+$title = ConvertTo-TitleName $Name
 
 # --- The destination --------------------------------------------------------
 
@@ -102,9 +76,6 @@ if (Test-Path $dest) {
 
 # --- Copy with the name replaced --------------------------------------------
 
-$textExtensions = @('.rs', '.toml', '.md', '.goose', '.build', '.json', '.ps1', '.txt', '.yml',
-    '.yaml', '.lock', '.gitignore', '.gitattributes', '.editorconfig', '.goose-version')
-$textNames = @('justfile')
 # Build output and hidden folders (git, editor and tool state) are not copied,
 # except the two hidden folders that belong to every project.
 $keepHidden = @('.cargo', '.vscode')
@@ -131,8 +102,7 @@ foreach ($file in $files) {
     $target = Join-Path $dest (Get-NewName $relative)
     $targetDir = Split-Path -Parent $target
     if (-not (Test-Path $targetDir)) { New-Item -ItemType Directory -Path $targetDir -Force | Out-Null }
-    $isText = ($textExtensions -contains $file.Extension.ToLower()) -or ($textNames -contains $file.Name)
-    if ($isText) {
+    if (Test-ProjectTextFile $file) {
         $content = [System.IO.File]::ReadAllText($file.FullName, [System.Text.Encoding]::UTF8)
         [System.IO.File]::WriteAllText($target, (Get-NewText $content), $utf8NoBom)
     } else {
@@ -181,7 +151,6 @@ $manual = Join-Path $dest 'docs\MANUAL.md'
 if (Test-Path $manual) {
     $text = [System.IO.File]::ReadAllText($manual)
     $text = [regex]::Replace($text, '(?s)\n### Starting another project\n.*?(?=\n---\n)', '')
-    $text = $text.Replace('When this template was' + "`n" + '  made, a typical run', 'A typical run')
     $text = $text.Replace(' (the template installer sets this up)', '')
     [System.IO.File]::WriteAllText($manual, $text, $utf8NoBom)
 }

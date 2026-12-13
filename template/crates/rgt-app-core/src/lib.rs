@@ -22,15 +22,14 @@
 //! | Call `goose_exit` when done | dropping [`Goose`] does it, even while a panic unwinds |
 //! | A failed Goose check ends the whole process (no unwinding) | each method checks its inputs in Rust first and panics there instead |
 //! | Returned `const u8[:]` bytes are only borrowed | they are copied into a `String` before returning |
-//! | Structs are packed to one byte | [`Summary`] is `#[repr(C, packed)]`, generated from Goose's own header |
+//! | Structs are packed to one byte | [`Summary`] and [`Totals`] are `#[repr(C, packed)]`, generated from Goose's own header |
 #![warn(missing_docs)]
 
 pub mod ffi;
-pub mod memory;
 pub mod reference;
 pub mod testing;
 
-pub use ffi::Summary;
+pub use ffi::{Summary, Totals};
 
 use std::ffi::c_char;
 use std::fmt;
@@ -40,9 +39,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// The largest `n` [`Goose::count_primes`] accepts: one byte per number must
 /// fit in one of Goose's data stacks (2 GiB of address space by default).
 pub const MAX_PRIMES_N: u32 = 1 << 30;
-
-/// The largest `n` the contest workloads accept (a few hundred MB at most).
-pub const MAX_WORKLOAD_N: u32 = 20_000_000;
 
 /// Set while a runtime is running anywhere in this process.
 static RUNNING: AtomicBool = AtomicBool::new(false);
@@ -126,13 +122,6 @@ fn slice_f64_mut(xs: &mut [f64]) -> ffi::sl_f64 {
     }
 }
 
-fn slice_u8(xs: &[u8]) -> ffi::sl_u8 {
-    ffi::sl_u8 {
-        data: xs.as_ptr().cast_mut(),
-        len: len_i64(xs.len()),
-    }
-}
-
 fn len_i64(len: usize) -> i64 {
     // A Rust slice never exceeds isize::MAX bytes, so this cannot fail.
     i64::try_from(len).expect("slice length fits in i64")
@@ -161,25 +150,12 @@ impl Goose {
         })
     }
 
-    /// `y[i] += a * x[i]` for every `i`.
-    ///
-    /// # Panics
-    ///
-    /// If `y` and `x` have different lengths.
-    pub fn saxpy(&self, y: &mut [f64], x: &[f64], a: f64) {
-        assert!(
-            y.len() == x.len(),
-            "saxpy: y has {} elements but x has {}",
-            y.len(),
-            x.len()
-        );
-        // SAFETY: the runtime runs on this thread (`self`); both slices are
-        // valid for the whole call and cannot overlap (`y` is `&mut`); Goose
-        // keeps no pointer to them after returning.
-        unsafe { ffi::rgt_app_saxpy(slice_f64_mut(y), slice_f64(x), a) }
-    }
+    // One method per way of passing data, in the order of goose/bridge/lib.goose.
+    // Each checks in Rust, first, everything that would make Goose abort.
 
     /// How many primes are at most `n`.
+    ///
+    /// Numbers in, a number back.
     ///
     /// # Panics
     ///
@@ -195,14 +171,30 @@ impl Goose {
         u64::try_from(count).expect("a count is never negative")
     }
 
-    /// 64-bit FNV-1a hash of `bytes`.
-    pub fn fnv1a(&self, bytes: &[u8]) -> u64 {
-        // SAFETY: the runtime runs on this thread; the slice is valid for the
-        // whole call and Goose only reads it.
-        unsafe { ffi::rgt_app_fnv1a(slice_u8(bytes)) }
+    /// `y[i] += a * x[i]` for every `i`.
+    ///
+    /// Buffers Rust owns: Goose writes into `y` in place and only reads `x`.
+    ///
+    /// # Panics
+    ///
+    /// If `y` and `x` have different lengths.
+    pub fn saxpy(&self, y: &mut [f64], x: &[f64], a: f64) {
+        assert!(
+            y.len() == x.len(),
+            "saxpy: y has {} elements but x has {}",
+            y.len(),
+            x.len()
+        );
+        // SAFETY: the runtime runs on this thread; both slices are valid for
+        // the whole call and cannot overlap (`y` is `&mut`); Goose keeps no
+        // pointer to them after returning.
+        unsafe { ffi::rgt_app_saxpy(slice_f64_mut(y), slice_f64(x), a) }
     }
 
     /// Count, min, max and mean of `xs`, or `None` when it is empty.
+    ///
+    /// A struct back by value. [`Summary`] is packed, so read its fields by
+    /// value (`let n = s.count;`).
     ///
     /// # Panics
     ///
@@ -220,7 +212,21 @@ impl Goose {
         Some(unsafe { ffi::rgt_app_summary(slice_f64(xs)) })
     }
 
+    /// Adds every value in `xs` to `totals`.
+    ///
+    /// A struct Rust owns, updated in place by Goose: start from
+    /// `Totals::default()` and keep passing the same one.
+    pub fn accumulate(&self, totals: &mut Totals, xs: &[f64]) {
+        // SAFETY: the runtime runs on this thread; `totals` is a valid,
+        // exclusive reference and the slice is valid and only read, both for
+        // the whole call; Goose keeps no pointer to either after returning.
+        unsafe { ffi::rgt_app_accumulate(totals, slice_f64(xs)) }
+    }
+
     /// The Goose library's version string.
+    ///
+    /// Text back: the bytes are borrowed from Goose until the next Goose
+    /// call, so they are copied into a `String` before returning.
     pub fn version(&self) -> String {
         let mut len: i64 = 0;
         // SAFETY: the runtime runs on this thread; Goose writes the length
@@ -234,34 +240,5 @@ impl Goose {
         // the next Goose call; they are copied before anything else runs.
         let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
         String::from_utf8_lossy(bytes).into_owned()
-    }
-
-    /// Builds `n` flat records from `seed` and walks them for a checksum.
-    ///
-    /// # Panics
-    ///
-    /// If `n` is larger than [`MAX_WORKLOAD_N`].
-    pub fn records_checksum(&self, n: u32, seed: u64) -> u64 {
-        assert!(
-            n <= MAX_WORKLOAD_N,
-            "records_checksum: n must be at most {MAX_WORKLOAD_N}, got {n}"
-        );
-        // SAFETY: the runtime runs on this thread; scalars only.
-        unsafe { ffi::rgt_app_records_checksum(i64::from(n), seed) }
-    }
-
-    /// Builds a binary search tree of `n` keys from `seed`, looks every key
-    /// up, and returns a checksum of the tree.
-    ///
-    /// # Panics
-    ///
-    /// If `n` is larger than [`MAX_WORKLOAD_N`].
-    pub fn tree_checksum(&self, n: u32, seed: u64) -> u64 {
-        assert!(
-            n <= MAX_WORKLOAD_N,
-            "tree_checksum: n must be at most {MAX_WORKLOAD_N}, got {n}"
-        );
-        // SAFETY: the runtime runs on this thread; scalars only.
-        unsafe { ffi::rgt_app_tree_checksum(i64::from(n), seed) }
     }
 }

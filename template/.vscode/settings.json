@@ -2,6 +2,7 @@
   "editor.formatOnSave": true,
   "files.eol": "\n",
   "rust-analyzer.check.command": "clippy",
+  "debug.allowBreakpointsEverywhere": true,
   "goose.entryFile": "crates/rgt-app-core/goose/bridge/lib.goose",
   "[goose]": {
     "editor.defaultFormatter": "aardappel.goose-language"

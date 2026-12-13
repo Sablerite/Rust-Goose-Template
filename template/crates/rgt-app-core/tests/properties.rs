@@ -11,7 +11,7 @@
 use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
-use rgt_app_core::{Summary, reference, testing::with_goose};
+use rgt_app_core::{Summary, Totals, reference, testing::with_goose};
 
 /// Same value: identical bits, or both NaN.
 fn same(a: f64, b: f64) -> bool {
@@ -22,6 +22,11 @@ fn same_summary(a: Summary, b: Summary) -> bool {
     let (ac, amin, amax, amean) = (a.count, a.min, a.max, a.mean);
     let (bc, bmin, bmax, bmean) = (b.count, b.min, b.max, b.mean);
     ac == bc && same(amin, bmin) && same(amax, bmax) && same(amean, bmean)
+}
+
+fn same_totals(a: Totals, b: Totals) -> bool {
+    let (ac, asum, bc, bsum) = (a.count, a.sum, b.count, b.sum);
+    ac == bc && same(asum, bsum)
 }
 
 /// `cases` random inputs, or `PROPTEST_CASES` of them when that is set.
@@ -60,18 +65,6 @@ fn saxpy_agrees() {
 }
 
 #[test]
-fn fnv1a_agrees() {
-    with_goose(|goose| {
-        runner(2000)
-            .run(&vec(any::<u8>(), 0..4096), |bytes| {
-                prop_assert_eq!(goose.fnv1a(&bytes), reference::fnv1a(&bytes));
-                Ok(())
-            })
-            .unwrap();
-    });
-}
-
-#[test]
 fn summary_agrees() {
     with_goose(|goose| {
         runner(2000)
@@ -102,17 +95,20 @@ fn count_primes_agrees() {
 }
 
 #[test]
-fn workloads_agree() {
+fn accumulate_agrees() {
+    // Any starting totals, including a count about to wrap and a NaN sum.
+    let inputs = (any::<u64>(), any_f64(), vec(any_f64(), 0..512));
     with_goose(|goose| {
-        runner(300)
-            .run(&(0u32..2000, any::<u64>()), |(n, seed)| {
-                prop_assert_eq!(
-                    goose.records_checksum(n, seed),
-                    reference::records_checksum(n, seed)
+        runner(2000)
+            .run(&inputs, |(count, sum, xs)| {
+                let start = Totals { count, sum };
+                let (mut from_goose, mut from_rust) = (start, start);
+                goose.accumulate(&mut from_goose, &xs);
+                reference::accumulate(&mut from_rust, &xs);
+                prop_assert!(
+                    same_totals(from_goose, from_rust),
+                    "goose {from_goose:?} vs rust {from_rust:?}"
                 );
-                let tree = goose.tree_checksum(n, seed);
-                prop_assert_eq!(tree, reference::tree_checksum_boxed(n, seed));
-                prop_assert_eq!(tree, reference::tree_checksum_indexed(n, seed));
                 Ok(())
             })
             .unwrap();

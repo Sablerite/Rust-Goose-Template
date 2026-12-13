@@ -8,7 +8,9 @@
 //!    becomes `Summary`, the field `count_g` becomes `count`).
 //! 3. The C is compiled with the same flags `goose build` uses (`-O2` and
 //!    nothing else in release), preferably with clang-cl, so Goose code runs
-//!    as fast inside the Rust program as it does on its own.
+//!    as fast inside the Rust program as it does on its own. In debug builds
+//!    Goose's `-g` maps every line of C back to its Goose line, so a debugger
+//!    stepping the Rust program steps the `.goose` files too.
 //!
 //! Settings (environment variables): `GOOSE` (path to goose),
 //! `GOOSE_C_COMPILER` (`clang-cl`, `cl` or a path), `GOOSE_PROFILE`
@@ -31,7 +33,8 @@ const LLVM_BIN_WINDOWS: &str = r"C:\Program Files\LLVM\bin";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
-    /// Goose's runtime checks on (`--debug`), C unoptimized with debug info.
+    /// Goose's runtime checks on and its debugger support (`-g`: Goose line
+    /// numbers in the C, no inlining), C unoptimized with debug info.
     Debug,
     /// Goose's default optimization, C at `-O2` and nothing else.
     Release,
@@ -43,8 +46,8 @@ fn main() {
     let target = env_var("TARGET");
     let workspace_dir = manifest_dir.join("..").join("..");
 
-    // Rerun when any Goose source, the version pin or a setting changes.
-    println!("cargo::rerun-if-changed=goose");
+    // Rerun when any Goose bridge/kernel source, the version pin or a setting changes.
+    watch_goose_sources(&manifest_dir.join("goose"));
     println!(
         "cargo::rerun-if-changed={}",
         workspace_dir.join(".goose-version").display()
@@ -88,6 +91,32 @@ fn env_var(name: &str) -> String {
     env::var(name).unwrap_or_else(|_| fail(&format!("Cargo did not set {name}")))
 }
 
+fn env_non_empty(name: &str) -> Option<String> {
+    let val = env::var(name).ok()?;
+    let trimmed = val.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+fn env_os_non_empty(name: &str) -> Option<OsString> {
+    let val = env::var_os(name)?;
+    let blank = val.to_str().is_some_and(|s| s.trim().is_empty());
+    (!val.is_empty() && !blank).then_some(val)
+}
+
+/// Watches everything under `goose/` except `goose/tests/`, which the bridge
+/// never imports, so editing standalone Goose tests does not rebuild Rust.
+fn watch_goose_sources(goose_dir: &Path) {
+    let entries = fs::read_dir(goose_dir)
+        .unwrap_or_else(|e| fail(&format!("could not read {}: {e}", goose_dir.display())));
+    for entry in entries {
+        let entry = entry.unwrap_or_else(|e| fail(&format!("could not read goose/: {e}")));
+        if entry.file_name() == "tests" {
+            continue;
+        }
+        println!("cargo::rerun-if-changed={}", entry.path().display());
+    }
+}
+
 fn exe_name(base: &str) -> String {
     if cfg!(windows) {
         format!("{base}.exe")
@@ -96,17 +125,16 @@ fn exe_name(base: &str) -> String {
     }
 }
 
-/// Looks for an executable in each directory on PATH.
-fn find_on_path(base: &str) -> Option<PathBuf> {
-    let name = exe_name(base);
+/// Looks for a file (such as `goose.exe`) in each directory on PATH.
+fn find_on_path(name: &str) -> Option<PathBuf> {
     env::split_paths(&env::var_os("PATH")?)
-        .map(|dir| dir.join(&name))
+        .map(|dir| dir.join(name))
         .find(|candidate| candidate.is_file())
 }
 
 /// `GOOSE`, then PATH, then Goose's default Windows install folder.
 fn find_goose() -> PathBuf {
-    if let Some(path) = env::var_os("GOOSE") {
+    if let Some(path) = env_os_non_empty("GOOSE") {
         let path = PathBuf::from(path);
         if path.is_file() {
             return path;
@@ -116,7 +144,7 @@ fn find_goose() -> PathBuf {
             path.display()
         ));
     }
-    if let Some(path) = find_on_path("goose") {
+    if let Some(path) = find_on_path(&exe_name("goose")) {
         return path;
     }
     if let Some(local) = env::var_os("LOCALAPPDATA") {
@@ -153,7 +181,7 @@ fn check_goose_version(goose: &Path, workspace_dir: &Path) {
 }
 
 fn build_mode() -> Mode {
-    let requested = env::var("GOOSE_PROFILE").ok();
+    let requested = env_non_empty("GOOSE_PROFILE");
     let profile = requested.clone().unwrap_or_else(|| env_var("PROFILE"));
     match profile.as_str() {
         "debug" => Mode::Debug,
@@ -178,11 +206,12 @@ fn generate_c(goose: &Path, root: &Path, c_file: &Path, header: &Path, mode: Mod
         // Fetching packages is `just fetch`'s job, never the build's.
         .args(["--offline", "--color", "never"]);
     if mode == Mode::Debug {
-        cmd.arg("--debug");
+        // `--debug` plus `#line`s naming the Goose source, for debuggers.
+        cmd.arg("-g");
     }
     // More address space per data stack, for data larger than the 2G default.
-    if let Ok(reserve) = env::var("GOOSE_STACK_RESERVE") {
-        cmd.args(["--stack-reserve", reserve.trim()]);
+    if let Some(reserve) = env_non_empty("GOOSE_STACK_RESERVE") {
+        cmd.args(["--stack-reserve", &reserve]);
     }
     cmd.arg(root);
     let output = cmd
@@ -220,7 +249,7 @@ fn locate_libclang() {
     if !cfg!(windows) {
         return;
     }
-    if let Some(dir) = env::var_os("LIBCLANG_PATH") {
+    if let Some(dir) = env_os_non_empty("LIBCLANG_PATH") {
         if Path::new(&dir).join("libclang.dll").is_file() {
             return;
         }
@@ -236,17 +265,11 @@ fn locate_libclang() {
         unsafe { env::set_var("LIBCLANG_PATH", default_dir) };
         return;
     }
-    if find_on_path_file("libclang.dll").is_none() {
+    if find_on_path("libclang.dll").is_none() {
         fail(
             "libclang was not found. Install LLVM (winget install LLVM.LLVM) or set LIBCLANG_PATH.",
         );
     }
-}
-
-fn find_on_path_file(name: &str) -> Option<PathBuf> {
-    env::split_paths(&env::var_os("PATH")?)
-        .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
 }
 
 /// The header -> Rust declarations, written to `out`.
@@ -350,15 +373,19 @@ fn escape_keyword(name: &str) -> String {
     }
 }
 
-/// Picks the C compiler for MSVC targets: `GOOSE_C_COMPILER`, then clang-cl
-/// on PATH, then clang-cl in the LLVM install folder, then MSVC's `cl`.
-fn msvc_compiler() -> Option<OsString> {
-    match env::var_os("GOOSE_C_COMPILER") {
-        Some(choice) if choice == "cl" => return None,
-        Some(choice) if choice != "clang-cl" => return Some(choice),
+/// Picks the C compiler: `GOOSE_C_COMPILER` on any target, and on MSVC
+/// prefers `clang-cl` over MSVC's `cl` when unset (or set to `"clang-cl"`).
+fn c_compiler(target: &str) -> Option<OsString> {
+    let choice = env_os_non_empty("GOOSE_C_COMPILER");
+    if !target.contains("msvc") {
+        return choice;
+    }
+    match choice {
+        Some(c) if c == "cl" => return None,
+        Some(c) if c != "clang-cl" => return Some(c),
         _ => {}
     }
-    if let Some(path) = find_on_path("clang-cl") {
+    if let Some(path) = find_on_path(&exe_name("clang-cl")) {
         return Some(path.into_os_string());
     }
     let installed = Path::new(LLVM_BIN_WINDOWS).join("clang-cl.exe");
@@ -383,13 +410,15 @@ fn compile_c(c_file: &Path, target: &str, mode: Mode) {
         Mode::Release => build.opt_level(2).debug(false),
         Mode::Debug => build.opt_level(0).debug(true),
     };
-    if target.contains("msvc")
-        && let Some(compiler) = msvc_compiler()
-    {
+    if let Some(compiler) = c_compiler(target) {
         build.compiler(compiler);
     }
     build.compile(LIB_NAME);
-    if target.contains("linux") {
+    if target.contains("android") {
+        // Android's C library already contains the pthread functions; there
+        // is no separate libpthread to link.
+        println!("cargo::rustc-link-lib=m");
+    } else if target.contains("linux") {
         println!("cargo::rustc-link-lib=m");
         println!("cargo::rustc-link-lib=pthread");
     }

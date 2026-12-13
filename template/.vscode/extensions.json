@@ -1,6 +1,7 @@
 {
   "recommendations": [
     "rust-lang.rust-analyzer",
+    "ms-vscode.cpptools",
     "aardappel.goose-language",
     "nefrob.vscode-just-syntax",
     "tamasfe.even-better-toml",

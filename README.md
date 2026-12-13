@@ -49,23 +49,26 @@ Every generated project has its own manual in `docs/MANUAL.md`.
   compiles to C, and the Rust declarations are generated from Goose's own
   header (bindgen). The C is compiled with clang-cl using the same flags as
   `goose build`, so Goose code runs as fast inside the Rust program as on
-  its own.
+  its own. Debug builds carry Goose's line numbers, so one debugger steps
+  through the Rust and the Goose code together.
 - **A safe Rust API.** Goose's same-thread rule is a type rule. Only one
   runtime can run per process. Inputs that would make Goose abort are
   checked in Rust first.
+- **One example per way of passing data**, each commented: numbers in and
+  out, Rust buffers Goose reads and writes, a struct returned by value, a
+  struct Rust owns that Goose updates in place, and text returned. Replace
+  them with the project's own code.
 - **Tests on both sides:**
   - Goose-side tests;
   - Rust tests that check every Goose function against a plain-Rust twin;
   - property tests on thousands of random inputs;
   - a safety suite that pins each boundary rule;
-  - memory tests.
-- **A memory and speed contest** (`just contest`): the same workloads in
-  Goose alone, Goose inside Rust, idiomatic Rust and tuned Rust, with peak
-  memory and time side by side.
+  - memory tests;
+  - Goose vs Rust benchmarks.
 - **Standard folders** for assets, settings, sample data and per-OS
-  packaging. Each has a README saying what goes there, git rules keep
-  asset files intact, and a conventions guide (`docs/CONVENTIONS.md`)
-  covers file naming, formats and how the parts connect.
+  packaging, git rules that keep asset files intact, and a conventions
+  guide (`docs/CONVENTIONS.md`) covering file naming, formats and how the
+  parts connect.
 - **Standard tooling:** pinned toolchains, rustfmt and clippy with strict
   unsafe-code lints, cargo-deny, `just` recipes for everything, and VS Code
   settings for rust-analyzer and the Goose extension.

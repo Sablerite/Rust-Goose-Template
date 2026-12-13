@@ -7,8 +7,10 @@
 *.ilk
 *.obj
 *.o
-# ...but Wavefront .obj models in assets/ are real files
+# ...but Wavefront .obj models in the asset and data folders are real files
 !/assets/**/*.obj
+!/assets-src/**/*.obj
+!/data/**/*.obj
 
 # Operating system files
 .DS_Store

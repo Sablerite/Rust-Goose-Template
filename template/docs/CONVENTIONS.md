@@ -24,8 +24,8 @@ about some of them. Everything else is a sensible default. Change it if
 the project needs something else, and write the change down here so the
 whole project follows one rule.
 
-Each top-level folder also has its own `README.md` with a short version of
-its section below.
+`assets/`, `config/`, `data/` and `platform/` each hold a one-line
+`README.md` pointing here, which also keeps the empty folders in git.
 
 ---
 
@@ -35,7 +35,7 @@ its section below.
 
 | Folder | What goes inside | What does not |
 |---|---|---|
-| `assets/` | Files the program loads while running: textures, audio, fonts, shaders, models, UI images | Source art (`.psd`, `.blend`), settings, test data |
+| `assets/` | Files the program loads while running (it never writes here): textures, audio, fonts, shaders, models, UI images | Source art (`.psd`, `.kra`, `.blend`, `.aseprite`): keep it in `assets-src/` or outside the repository and export the finished file here. Settings, test data |
 | `config/` | Default settings files that ship with the program (`default.toml`) | A user's own settings, secrets, content files |
 | `data/` | Inputs for development: samples, test fixtures, small datasets | The program's output, large or private datasets |
 | `platform/` | Per-OS packaging: app icons, manifests, installer scripts (`windows/`, later `android/`, `ios/`) | Images shown inside the program, finished installers |
@@ -45,7 +45,7 @@ its section below.
 | `target/` | Everything Cargo and the build produce. Ignored by git, safe to delete (`just clean`) | Anything you want to keep |
 | `.cargo/` | `config.toml`: optional build settings (manual, section 12) | Secrets |
 | `.vscode/` | Editor settings and recommended extensions shared by the project | Personal editor settings |
-| `.claude/` | Session notes (`handoff/HANDOFF.md`) | Code |
+| `.claude/` | Working notes kept between work sessions; safe to ignore | Code |
 
 The files at the root are the workspace's own: `Cargo.toml` (the crate
 list, shared versions, lints, profiles), `Cargo.lock` (exact dependency
@@ -78,10 +78,9 @@ test, in a `#[cfg(test)] mod tests { ... }` block.
 
 | Path | What it is |
 |---|---|
-| `kernels/` | The Goose code itself, a Goose package named `kernels`. One file per topic (`kernels.goose`, `workloads.goose`) |
+| `kernels/` | The Goose code itself, a Goose package named `kernels`. One file per topic, each starting with `namespace kernels;` |
 | `bridge/lib.goose` | The boundary Rust calls: `export fn`s only. It stays alone in its folder, because a Goose program owns every `.goose` file under its folder |
 | `tests/<topic>_test.goose` | Goose-side tests, each a program with its own `main`, run by `just test-goose` |
-| `bench/` | Goose programs used by the contest |
 
 ---
 
@@ -95,7 +94,12 @@ General rules for every file and folder:
   `new_stuff.rs` or `my_test.rs`);
 - no `final`, `v2`, `old` or `copy` in names: git keeps the history.
 
-### Rust code (the community convention, checked by rustc and clippy)
+### Rust code (the community naming rules)
+
+rustc warns about type, function, module and constant names that break
+these rules. Crate names are not checked: `kebab-case` package names are
+the common practice. The test and benchmark rows are this project's own
+style.
 
 | What | Style | Example |
 |---|---|---|
@@ -116,7 +120,7 @@ Acronyms count as one word: `HttpClient` and `GpuBuffer`, not `HTTPClient`.
 | What | Style | Example |
 |---|---|---|
 | Package folder and its `namespace` | lowercase, the same word | folder `kernels/`, `namespace kernels;` |
-| File | `snake_case.goose`, one topic each | `workloads.goose` |
+| File | `snake_case.goose`, one topic each | `text_search.goose` |
 | Test file | `<topic>_test.goose` | `kernels_test.goose` |
 | Type | `UpperCamelCase` | `Summary` |
 | Function, variable | `snake_case` | `count_primes` |
@@ -208,6 +212,14 @@ Dates first, so the notes list in order.
 Git treats these binary formats as binary (see `.gitattributes`), so line
 endings are never converted inside them.
 
+**Large files.** Large binaries make every clone slower, and GitHub refuses
+any single file over 100 MB. Set up Git LFS **before** committing them (any
+file over about 50 MB, or assets heading past a few hundred MB in total):
+files already committed stay in the history, and moving them later means
+rewriting it. `git lfs track "*.psd"` adds its own lines to
+`.gitattributes`. Large or private datasets stay outside the repository,
+with a README in `data/` saying where to get them.
+
 ---
 
 ## 5. How the parts connect
@@ -269,9 +281,11 @@ fn assets_dir() -> std::io::Result<PathBuf> {
 
 During development the executable is in `target/debug/`, not next to
 `assets/`. Fall back to the source folder there, for example with an
-environment variable (`MY_APP_ASSETS` for a project named `my-app`) or a `cfg!(debug_assertions)`
-branch using `env!("CARGO_MANIFEST_DIR")`. Make sure an installed copy
-never falls back to a path on the build machine.
+environment variable (`MY_APP_ASSETS` for a project named `my-app`), or
+with a function marked `#[cfg(debug_assertions)]` that uses
+`env!("CARGO_MANIFEST_DIR")`. Use the attribute rather than an
+`if cfg!(...)` branch, so the build machine's path is left out of release
+builds entirely. An installed copy must never fall back to it.
 
 **2. Build into the executable.** Good for a few small files the program
 cannot run without (a default font, a shader, the default settings). One
@@ -292,6 +306,22 @@ the executable bigger, so keep it to small files.
 inside the installed app, and the program reads them through the
 platform's API (Android's asset manager, iOS's app bundle), not as plain
 files. Set this up when the project builds for mobile.
+
+### Code to output
+
+Files the program writes (saves, caches, logs, downloads, exports) never
+go into the source folders. Don't write to a bare relative path such as
+`File::create("save.dat")` either: it resolves against the folder the
+program was started from, which for `just run` is the project root.
+
+| When | Where | How |
+|---|---|---|
+| Installed | The user's per-user data folder (`%LOCALAPPDATA%\<app>` on Windows) | `dirs::data_local_dir()` from the `dirs` crate (not added yet), then join the app's name |
+| User settings | The user's settings folder (`%APPDATA%\<app>` on Windows) | `dirs::config_dir()` |
+| Developing | A folder under `target/`, which git ignores and `just clean` empties | `#[cfg(debug_assertions)]` code using `env!("CARGO_MANIFEST_DIR")`, as for assets above |
+| Tests | A scratch folder Cargo provides for integration tests | `env!("CARGO_TARGET_TMPDIR")` |
+
+Create the folder before writing to it (`std::fs::create_dir_all`).
 
 ### Tests to sample data
 
@@ -338,6 +368,9 @@ fn load_settings(text: &str) -> Result<Settings, toml::de::Error> {
     toml::from_str(text)
 }
 ```
+
+Call `load_settings` and read the fields from your code. Unused functions
+and fields are warnings, and `just lint` treats warnings as errors.
 
 Build the defaults into the executable (`include_str!`, as above), then
 apply the user's file from their settings folder on top. The program then

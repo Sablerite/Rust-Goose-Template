@@ -6,8 +6,6 @@ set shell := ["pwsh", "-NoLogo", "-NoProfile", "-Command"]
 core := "crates/rgt-app-core"
 goose_dir := core / "goose"
 bridge := goose_dir / "bridge/lib.goose"
-contest_goose := goose_dir / "bench/contest.goose"
-native_contest := "target/goose-native/contest" + if os() == "windows" { ".exe" } else { "" }
 
 # List every command
 default:
@@ -51,9 +49,9 @@ lint: _goose-check
 # Goose tests, then Rust tests (nextest), then doc tests
 test: test-goose test-rust
 
-# Run every Goose test file with Goose's runtime checks on
+# Run every Goose test file with Goose's runtime checks and backtraces on
 test-goose:
-    Get-ChildItem '{{goose_dir}}/tests' -Filter *.goose | ForEach-Object { goose run --debug $_.FullName; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
+    Get-ChildItem '{{goose_dir}}/tests' -Filter *.goose | ForEach-Object { goose run -g --offline $_.FullName; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
 
 # Rust tests: one process per test (nextest), then the doc tests
 test-rust:
@@ -68,11 +66,6 @@ test-release:
 bench:
     cargo bench -p rgt-app-core --bench kernels
 
-# Memory and speed contest: Goose alone, Goose inside Rust, and Rust
-contest:
-    goose build -o '{{native_contest}}' '{{contest_goose}}'
-    $env:GOOSE_CONTEST_EXE = (Resolve-Path '{{native_contest}}').Path; cargo run --release -q -p rgt-app-core --example contest
-
 # Per-line report of the bounds checks Goose kept (look here when a kernel is slow)
 bce:
     goose check --bce-lines '{{bridge}}'
@@ -84,7 +77,7 @@ stacks:
 # Write the generated C and header to target/goose-c/ for inspection
 goose-c:
     New-Item -ItemType Directory -Force target/goose-c | Out-Null
-    goose --standalone --header target/goose-c/lib.h -o target/goose-c/lib.c '{{bridge}}'
+    goose --standalone --offline --header target/goose-c/lib.h -o target/goose-c/lib.c '{{bridge}}'
 
 # Fetch the Goose packages the bridge declares (the build never fetches)
 fetch:
@@ -105,8 +98,11 @@ ci: lint test test-release audit
 clean:
     cargo clean
 
-# Typecheck every Goose root file: the bridge, the contest and the tests
+# Rename the project everywhere (crates, code, docs): just rename-app new-name [-Force]
+rename-app name *flags:
+    pwsh -NoLogo -NoProfile -File scripts/rename-app.ps1 '{{name}}' {{flags}}
+
+# Typecheck every Goose root file: the bridge and the tests
 _goose-check:
-    goose check '{{bridge}}'
-    goose check '{{contest_goose}}'
-    Get-ChildItem '{{goose_dir}}/tests' -Filter *.goose | ForEach-Object { goose check $_.FullName; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
+    goose check --offline '{{bridge}}'
+    Get-ChildItem '{{goose_dir}}/tests' -Filter *.goose | ForEach-Object { goose check --offline $_.FullName; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
