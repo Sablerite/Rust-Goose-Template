@@ -36,8 +36,8 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// The largest `n` [`Goose::count_primes`] accepts: one byte per number must
-/// fit in one of Goose's data stacks (2 GiB of address space by default).
+/// The largest `n` [`Goose::count_primes`] accepts. One byte per odd number
+/// limits the flags to 512 MiB on a Goose data stack (2 GiB by default).
 pub const MAX_PRIMES_N: u32 = 1 << 30;
 
 /// Set while a runtime is running anywhere in this process.

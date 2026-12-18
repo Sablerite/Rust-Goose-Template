@@ -24,6 +24,21 @@ fn ramp(n: u32) -> Vec<f64> {
 }
 
 #[test]
+fn prime_counts_match_trial_division() {
+    // Independent of the indexing shared by the two sieves.
+    with_goose(|goose| {
+        let mut count = 0;
+        for n in 0..=512u32 {
+            if n >= 2 && (2..=n.isqrt()).all(|d| !n.is_multiple_of(d)) {
+                count += 1;
+            }
+            assert_eq!(goose.count_primes(n), count, "Goose n = {n}");
+            assert_eq!(reference::count_primes(n), count, "Rust n = {n}");
+        }
+    });
+}
+
+#[test]
 fn count_primes_matches_reference() {
     with_goose(|goose| {
         for n in [0, 1, 2, 3, 100, 7919, 1_000_000] {

@@ -14,18 +14,19 @@ namespace kernels;
 fn count_primes(n: i64) -> i64 {
     guard n >= 2 else { return 0; }
     var flags: u8[>..] = [];
-    flags.resize(n + 1, 1);
+    // Slot k represents 2*k + 1. Skip 1 and count 2 separately.
+    flags.resize((n + 1) >> 1, 1);
     flags[0] = 0;
-    flags[1] = 0;
-    var i: i64 = 2;
+    var i: i64 = 3;
     while i * i <= n {
-        if flags[i] == 1 {
-            var j = i * i;
-            while j <= n { flags[j] = 0; j += i; }
+        if flags[i >> 1] == 1 {
+            // Consecutive odd multiples differ by 2*i, or i slots.
+            var j = (i * i) >> 1;
+            while j < flags.len { flags[j] = 0; j += i; }
         }
-        i++;
+        i += 2;
     }
-    var count: i64 = 0;
+    var count: i64 = 1;
     for f in flags { count += f; }
     return count
 }

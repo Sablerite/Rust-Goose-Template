@@ -14,21 +14,22 @@ pub fn count_primes(n: u32) -> u64 {
         return 0;
     }
     let n = n as usize;
-    let mut flags = vec![1u8; n + 1];
+    // Slot k represents 2*k + 1. Skip 1 and count 2 separately.
+    let mut flags = vec![1u8; n.div_ceil(2)];
     flags[0] = 0;
-    flags[1] = 0;
-    let mut i = 2;
-    while i * i <= n {
-        if flags[i] == 1 {
-            let mut j = i * i;
-            while j <= n {
+    let mut i = 3;
+    let limit = n.isqrt();
+    while i <= limit {
+        if flags[i / 2] == 1 {
+            let mut j = i * i / 2;
+            while j < flags.len() {
                 flags[j] = 0;
                 j += i;
             }
         }
-        i += 1;
+        i += 2;
     }
-    flags.iter().map(|&f| u64::from(f)).sum()
+    1 + flags.iter().map(|&f| u64::from(f)).sum::<u64>()
 }
 
 /// `y[i] += a * x[i]` for every `i`.
