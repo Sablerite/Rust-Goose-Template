@@ -138,7 +138,13 @@ if ($rustVersion -and [version]($rustVersion[0] -replace '^rustc ') -lt [version
 $goose = Get-Command goose -ErrorAction SilentlyContinue
 if ($goose) {
     $gooseVersion = (& $goose.Source version | Select-Object -First 1).Trim()
-    [System.IO.File]::WriteAllText((Join-Path $dest '.goose-version'), "$gooseVersion`n", $utf8NoBom)
+    $gooseFile = Join-Path $dest '.goose-version'
+    $templateGoose = [System.IO.File]::ReadAllText($gooseFile).Trim()
+    if ((ConvertTo-GooseVersion $gooseVersion) -lt (ConvertTo-GooseVersion $templateGoose)) {
+        Write-Host ('warning: {0} is installed, but this project needs {1} or newer. Update Goose before building.' -f $gooseVersion, $templateGoose) -ForegroundColor Yellow
+    } else {
+        [System.IO.File]::WriteAllText($gooseFile, "$gooseVersion`n", $utf8NoBom)
+    }
 } else {
     Write-Host 'warning: goose was not found, so .goose-version keeps the template''s version.' -ForegroundColor Yellow
 }
@@ -167,6 +173,9 @@ if (Get-Command cargo -ErrorAction SilentlyContinue) {
     try {
         cargo fmt --all
         if ($LASTEXITCODE) { Write-Host 'warning: cargo fmt failed; run `just fmt` in the project.' -ForegroundColor Yellow }
+        # Put the new crate names in Cargo.lock now, so the first build leaves git clean.
+        cargo update --workspace --quiet
+        if ($LASTEXITCODE) { Write-Host 'warning: Cargo.lock could not be updated; the first build does it.' -ForegroundColor Yellow }
     } finally {
         Pop-Location
     }

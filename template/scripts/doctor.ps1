@@ -5,6 +5,7 @@
 # Works in PowerShell 7 and Windows PowerShell 5.1.
 
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'project-name.ps1')
 $script:failures = 0
 $script:warnings = 0
 $onWindows = $env:OS -eq 'Windows_NT'
@@ -70,7 +71,9 @@ if ($offPath) {
     $pinnedFile = Join-Path $root '.goose-version'
     $pinned = ''
     if (Test-Path $pinnedFile) { $pinned = (Get-Content $pinnedFile -TotalCount 1).Trim() }
-    if ($pinned -and $installed -ne $pinned) {
+    if ($pinned -and (ConvertTo-GooseVersion $installed) -lt (ConvertTo-GooseVersion $pinned)) {
+        Write-Check 'Goose' 'FAIL' ('{0} is too old; this project needs {1} or newer: https://github.com/aardappel/goose/releases' -f $installed, $pinned)
+    } elseif ($pinned -and $installed -ne $pinned) {
         Write-Check 'Goose' 'warn' ('{0} (project made with: {1})' -f $installed, $pinned)
     } else {
         Write-Check 'Goose' 'ok' $installed

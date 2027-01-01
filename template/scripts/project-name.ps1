@@ -61,6 +61,12 @@ function Test-ProjectName([string]$Name) {
     return $null
 }
 
+# "goose v2026.8 (runtime ...)" -> 2026.8, to compare releases.
+function ConvertTo-GooseVersion([string]$Text) {
+    if ($Text -match 'v(\d+\.\d+(\.\d+)?)') { return [version]$Matches[1] }
+    return [version]'0.0'
+}
+
 # my-app -> my_app (crate names in code, Goose export prefixes)
 function ConvertTo-SnakeName([string]$Name) {
     return $Name.Replace('-', '_')

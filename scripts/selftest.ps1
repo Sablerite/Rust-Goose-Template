@@ -99,6 +99,20 @@ foreach ($fixed in @('src', 'lib', 'build', 'tests', 'assets', 'data', 'config',
 
 Push-Location $project
 try {
+    Write-Host '== the first cargo command leaves git clean' -ForegroundColor Cyan
+    cargo metadata --format-version 1 --no-deps --locked | Out-Null
+    if ($LASTEXITCODE) { Stop-Selftest 'cargo metadata failed' }
+    cargo tree --workspace | Out-Null
+    $dirty = git status --porcelain
+    if ($dirty) { Stop-Selftest "the first cargo command changed: $dirty" }
+
+    Write-Host '== an outdated Goose is a failure, not "ready"' -ForegroundColor Cyan
+    $pin = Get-Content -Raw .goose-version
+    Set-Content .goose-version 'goose v9999.1'
+    $report = pwsh -NoLogo -NoProfile -File scripts/doctor.ps1 *>&1 | Out-String
+    if ($LASTEXITCODE -eq 0 -or $report -notmatch 'too old') { Stop-Selftest "doctor accepted an outdated Goose: $report" }
+    Set-Content -NoNewline .goose-version $pin
+
     Write-Host '== just rename-app refuses to run with uncommitted changes' -ForegroundColor Cyan
     $scratch = Join-Path $project 'scratch.txt'
     Set-Content -Path $scratch -Value 'uncommitted'
