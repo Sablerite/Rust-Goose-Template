@@ -1,9 +1,6 @@
-# Build output of the template project itself
-/template/target/
+# Build output of the self-test
+/target/
+/template/
 
 # Session handoff notes
 /.claude/handoff/
-
-# Operating system files
-.DS_Store
-Thumbs.db

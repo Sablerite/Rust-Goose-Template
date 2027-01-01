@@ -1,101 +1,54 @@
-# Rust + Goose project template
+# Rust project template
 
-One command creates a new project where Rust is the main program and
-[Goose](https://github.com/aardappel/goose) runs the parts where speed and
-memory matter most. Each project comes ready to build, test, benchmark and
-audit, with a manual for both languages.
-
-## Install (once)
+One command creates a small, plain Rust project. Everything else is an add-on,
+put in only when the project needs it, on the first day or any day after.
 
 ```powershell
-pwsh -File install.ps1
+rgnew my-app              # plain Rust
+rgnew my-game game goose  # with add-ons
+cd my-game
+cargo run
 ```
 
-This adds `rgnew` (short for `New-RustGooseProject`) to the PowerShell
-profile, plus tab completion for `goose` and `just`. Open a new shell
-afterwards. Re-run it if this folder moves. `install.ps1 -Uninstall`
-removes everything it added.
-
-## Create a project
+To add something to a project that already exists, run this in its folder:
 
 ```powershell
-rgnew my-app                  # creates .\my-app
-rgnew my-app -Path D:\code    # creates D:\code\my-app
-rgnew my-app -NoGit           # skip git init and the first commit
+rgnew -Add goose
 ```
 
-The name is used everywhere it belongs:
+It never overwrites existing code. If `src/main.rs` has been edited, the
+add-on's version is saved next to it to merge by hand.
 
-- the folder, `my-app`
-- the crates, `my-app` and `my-app-core`
-- the Goose exports, prefixed `my_app_`
-- the title in the docs, "My App"
+## Add-ons
 
-The command also pins the installed Rust and Goose versions, starts a git
-repository with a first commit, and checks that every tool is installed.
-Then:
+| Name | What it adds |
+| --- | --- |
+| `game` | A window, keyboard and mouse input, a steady game loop and GPU drawing, as a starting point for an engine. Built on `winit` and `wgpu`. |
+| `desktop` | A window with buttons, text and other controls, built on `egui`. |
+| `goose` | Functions written in [Goose](https://github.com/aardappel/goose) for heavy number work, called from Rust like any other method. |
 
-```powershell
-cd my-app
-just build
-just run
-```
+**Game.** `src/game.rs` is the game, `src/gfx.rs` draws, `src/input.rs` reads the
+player, and `src/main.rs` ties them together. In a debug build, saving
+`src/rect.wgsl` reloads the shader while the game runs. If it has a mistake, the
+background turns red, the terminal shows the file, the line and the reason, and
+the last working version keeps drawing.
 
-Every generated project has its own manual in `docs/MANUAL.md`.
+**Goose.** An `export fn` in `goose/lib.goose` becomes a Rust method on the next
+build, with nothing else to write. A failed check in Goose becomes a Rust panic
+with a message, except inside parallel loops, where it still ends the program.
+Goose is not always faster than Rust, and for the included example the two tie.
+`cargo run --release --example speed` measures both, so a function moves to
+Goose only when that pays off.
 
-## What a project includes
+## Making a new add-on
 
-- **A bridge that always matches the Goose code.** On every build, Goose
-  compiles to C, and the Rust declarations are generated from Goose's own
-  header (bindgen). The C is compiled with clang-cl using the same flags as
-  `goose build`, so Goose code runs as fast inside the Rust program as on
-  its own. Debug builds carry Goose's line numbers, so one debugger steps
-  through the Rust and the Goose code together.
-- **A safe Rust API.** Goose's same-thread rule is a type rule. Only one
-  runtime can run per process. Inputs that would make Goose abort are
-  checked in Rust first.
-- **One example per way of passing data**, each commented: numbers in and
-  out, Rust buffers Goose reads and writes, a struct returned by value, a
-  struct Rust owns that Goose updates in place, and text returned. Replace
-  them with the project's own code.
-- **Tests on both sides:**
-  - Goose-side tests;
-  - Rust tests that check every Goose function against a plain-Rust twin;
-  - property tests on thousands of random inputs;
-  - a safety suite that pins each boundary rule;
-  - memory tests;
-  - Goose vs Rust benchmarks.
-- **Git rules** that keep images, audio, fonts and other asset files intact.
-- **Standard tooling:** pinned toolchains, rustfmt and clippy with strict
-  unsafe-code lints, cargo-deny, `just` recipes for everything, and VS Code
-  settings for rust-analyzer and the Goose extension.
+An add-on is a folder in `addons`, and the folder's name is the add-on's name. Its
+files are copied into the project, with `rgt-app` replaced by the project's name.
+Three optional files are instructions instead:
 
-## Requirements
+- `dependencies.txt`: one `cargo add` per line
+- `Cargo.toml`: lines added to the end of the project's own
+- `after.ps1`: a script that runs in the project at the end
 
-- Rust (rustup)
-- Goose
-- LLVM (`winget install LLVM.LLVM`), for libclang and clang-cl
-- Visual Studio's C++ build tools
-- `just`, `cargo-nextest` and `cargo-deny`
-- PowerShell 7 for the `just` recipes
-
-## Working on the template
-
-```powershell
-just selftest
-```
-
-This generates a throwaway project in a temporary folder whose path
-contains a space, and runs that project's full `just ci` plus a few extra
-checks:
-
-- no placeholder name is left anywhere;
-- plain `cargo test` passes;
-- the program runs;
-- editing a Goose file triggers a rebuild.
-
-Run it after any change to the template.
-
-The project content is in `template/`. It is a real, buildable project
-named `rgt-app`, and the generator replaces `rgt-app`, `rgt_app` and
-`Rgt App` with the new name.
+`pwsh scripts\selftest.ps1` creates, builds, tests and runs projects with every
+add-on. It opens a few windows for a moment.

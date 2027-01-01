@@ -1,0 +1,1 @@
+eframe@0.38 --no-default-features --features default_fonts,glow,accesskit,clipboard,wayland,x11

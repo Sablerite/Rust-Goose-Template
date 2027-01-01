@@ -1,0 +1,9 @@
+[package]
+name = "goose"
+version = "0.1.0"
+edition = "2024"
+links = "goose_runtime"
+
+[build-dependencies]
+bindgen = "0.73"
+cc = "1"

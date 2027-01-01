@@ -1,171 +1,142 @@
-# Checks the template end to end: generates a throwaway project in a temp
-# folder whose path contains a space, renames it with `just rename-app` to a
-# hyphenated name that has a digit, then runs that project's full `just ci`
-# plus a few extra checks.
-# The folder is deleted when everything passes and kept when something fails.
-# Run it with `just selftest`.
+# Creates throwaway projects with every add-on, then builds, tests and runs
+# them, all at once. Run it with: pwsh scripts\selftest.ps1 [part]
+param([string]$Part)
 
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
-$env:GIT_CONFIG_COUNT = '2'
-$env:GIT_CONFIG_KEY_0 = 'user.name'
-$env:GIT_CONFIG_VALUE_0 = 'selftest'
-$env:GIT_CONFIG_KEY_1 = 'user.email'
-$env:GIT_CONFIG_VALUE_1 = 'selftest@example.invalid'
-# Generated as `my-ap` (a "typo" whose fix, my-app, appears in the docs as an
-# example that the rename must leave alone), then renamed to $name.
-$oldName = 'my-ap'
-$name = 'selftest-app2'
-$parent = Join-Path ([System.IO.Path]::GetTempPath()) ('rgt selftest ' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-New-Item -ItemType Directory -Path $parent | Out-Null
-# The project folder keeps the generated name; renaming it is left to the user.
-$project = Join-Path $parent $oldName
+$root = Split-Path $PSScriptRoot
+$rgnew = Join-Path $root 'new-project.ps1'
+$parts = 'command', 'goose', 'desktop', 'game'
 
-function Stop-Selftest([string]$Message) {
-    Write-Host "selftest FAILED: $Message" -ForegroundColor Red
-    Write-Host "The project is kept for inspection: $project"
-    exit 1
-}
-
-function Invoke-Step([string]$Label, [scriptblock]$Step) {
-    Write-Host "== $Label" -ForegroundColor Cyan
-    & $Step
-    if ($LASTEXITCODE) { Stop-Selftest "$Label (exit $LASTEXITCODE)" }
-}
-
-Invoke-Step 'generate the project' { & (Join-Path $root 'new-project.ps1') $oldName -Path $parent -SkipDoctor }
-
-Write-Host '== no placeholder left in names or contents' -ForegroundColor Cyan
-$placeholders = @('rgt-app', 'rgt_app', 'Rgt App')
-$badNames = Get-ChildItem -Path $project -Recurse -Force | Where-Object { $_.Name -match 'rgt' }
-if ($badNames) { Stop-Selftest ('placeholder in names: ' + ($badNames.FullName -join ', ')) }
-$badText = Get-ChildItem -Path $project -Recurse -File -Force |
-    Where-Object { $_.FullName -notmatch '[\\/](target|\.git)[\\/]' } |
-    Select-String -Pattern $placeholders -SimpleMatch -List
-if ($badText) { Stop-Selftest ('placeholder in contents: ' + (($badText | ForEach-Object { $_.Path }) -join ', ')) }
-
-Write-Host '== a clean slate: nothing about the template' -ForegroundColor Cyan
-$traces = Get-ChildItem -Path $project -Recurse -File -Force |
-    Where-Object { $_.FullName -notmatch '[\\/](target|\.git)[\\/]' } |
-    Select-String -Pattern 'template', 'rgnew', 'install.ps1' -SimpleMatch -List
-if ($traces) { Stop-Selftest ('mentions of the template in: ' + (($traces | ForEach-Object { $_.Path }) -join ', ')) }
-
-Write-Host '== git handles asset files' -ForegroundColor Cyan
-if (-not (Test-Path (Join-Path $project '.git'))) { Stop-Selftest 'the project is not a git repository' }
-foreach ($model in @('assets/models/ship.obj', 'data/fixtures/cube.obj', 'assets-src/ship.obj')) {
-    git -C $project check-ignore -q $model
-    if ($LASTEXITCODE -eq 0) { Stop-Selftest "git ignores the .obj model $model" }
-}
-git -C $project check-ignore -q crates/stray.obj
-if ($LASTEXITCODE -ne 0) { Stop-Selftest 'git no longer ignores stray compiler .obj files' }
-foreach ($asset in @('assets/a.png', 'assets/a.ogg', 'assets/a.ttf', 'assets/a.glb', 'assets/a.ktx2', 'assets/a.bin', 'assets/a.psd', 'assets/a.mp4', 'assets/a.spv')) {
-    $attr = git -C $project check-attr binary -- $asset
-    if ($attr -notmatch ': set$') { Stop-Selftest "$asset is not marked binary ($attr)" }
-}
-# Text asset formats must stay text (line endings normalized, diffs readable).
-foreach ($asset in @('assets/a.obj', 'assets/a.gltf', 'assets/a.svg', 'assets/a.wgsl', 'config/a.toml')) {
-    $attr = git -C $project check-attr text -- $asset
-    if ($attr -notmatch ': auto$') { Stop-Selftest "$asset is no longer treated as text ($attr)" }
-}
-$global:LASTEXITCODE = 0
-
-Write-Host '== renaming picks the right form of the name for each place it appears' -ForegroundColor Cyan
-. (Join-Path $project 'scripts\project-name.ps1')
-$renameCases = @(
-    # A one-word name becoming two words: code needs the snake form.
-    @('game', 'space-game', 'use game_core::run;', 'use space_game_core::run;'),
-    @('game', 'space-game', 'export "game_saxpy" fn', 'export "space_game_saxpy" fn'),
-    @('game', 'space-game', 'links = "game_goose"', 'links = "space_game_goose"'),
-    @('game', 'space-game', 'allowlist("goose_init|game_.*")', 'allowlist("goose_init|space_game_.*")'),
-    @('game', 'space-game', 'name = "game-core"', 'name = "space-game-core"'),
-    @('game', 'space-game', 'cargo run -p game', 'cargo run -p space-game'),
-    @('game', 'space-game', 'c"game"', 'c"space-game"'),
-    @('game', 'space-game', '# Game manual', '# Space Game manual'),
-    # Longer words that only contain the name are left alone.
-    @('game', 'space-game', 'struct GameState; gameOver; gamepad; endgame; Games', 'struct GameState; gameOver; gamepad; endgame; Games'),
-    # Two words: every form, and names that only start with it.
-    @('my-ap', 'my-app2', 'my-ap-core my_ap_saxpy My Ap', 'my-app2-core my_app2_saxpy My App2'),
-    @('my-ap', 'my-app2', 'a project named my-app; My App; MY_AP', 'a project named my-app; My App; MY_AP'),
-    # A new name that contains the old one is not renamed twice.
-    @('app', 'my-app', 'app_core app', 'my_app_core my-app')
-)
-foreach ($case in $renameCases) {
-    $got = Rename-ProjectText -Text $case[2] -OldName $case[0] -NewName $case[1]
-    if ($got -cne $case[3]) { Stop-Selftest ("renaming {0} -> {1}: '{2}' became '{3}', expected '{4}'" -f $case[0], $case[1], $case[2], $got, $case[3]) }
-}
-foreach ($fixed in @('src', 'lib', 'build', 'tests', 'assets', 'data', 'config', 'docs', 'scripts', 'platform', 'crates', 'target', 'cc', 'bindgen')) {
-    if (-not (Test-ProjectName $fixed)) { Stop-Selftest "'$fixed' is accepted as a project name, but the project already uses it" }
-}
-
-Push-Location $project
-try {
-    Write-Host '== the first cargo command leaves git clean' -ForegroundColor Cyan
-    cargo metadata --format-version 1 --no-deps --locked | Out-Null
-    if ($LASTEXITCODE) { Stop-Selftest 'cargo metadata failed' }
-    cargo tree --workspace | Out-Null
-    $dirty = git status --porcelain
-    if ($dirty) { Stop-Selftest "the first cargo command changed: $dirty" }
-
-    Write-Host '== an outdated Goose is a failure, not "ready"' -ForegroundColor Cyan
-    $pin = Get-Content -Raw .goose-version
-    Set-Content .goose-version 'goose v9999.1'
-    $report = pwsh -NoLogo -NoProfile -File scripts/doctor.ps1 *>&1 | Out-String
-    if ($LASTEXITCODE -eq 0 -or $report -notmatch 'too old') { Stop-Selftest "doctor accepted an outdated Goose: $report" }
-    Set-Content -NoNewline .goose-version $pin
-
-    Write-Host '== just rename-app refuses to run with uncommitted changes' -ForegroundColor Cyan
-    $scratch = Join-Path $project 'scratch.txt'
-    Set-Content -Path $scratch -Value 'uncommitted'
-    $refusal = just rename-app $name 2>&1 | Out-String
-    if ($LASTEXITCODE -eq 0 -or $refusal -notmatch 'uncommitted changes' -or (Test-Path (Join-Path $project "crates\$name"))) {
-        Stop-Selftest "rename-app did not refuse to run with uncommitted changes: $refusal"
+if (-not $Part) {
+    $shell = (Get-Process -Id $PID).Path
+    $runs = foreach ($name in $parts) {
+        $log = Join-Path ([IO.Path]::GetTempPath()) "rgt-selftest-$name.log"
+        $process = Start-Process $shell "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" $name" -PassThru -NoNewWindow -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+        $null = $process.Handle
+        @{ Name = $name; Process = $process; Log = $log }
     }
-    $forced = pwsh -NoLogo -NoProfile -File scripts/rename-app.ps1 $name -Force 2>&1 | Out-String
-    if ($LASTEXITCODE -or $forced -match 'git checkout') { Stop-Selftest "a forced rename over uncommitted work failed or suggests discarding that work: $forced" }
-    git checkout -q .
-    git clean -fdq crates
-    Remove-Item $scratch
-
-    Invoke-Step "just rename-app $name" { just rename-app $name }
-
-    Write-Host '== the old name is gone, and names that only start with it are intact' -ForegroundColor Cyan
-    foreach ($folder in @($name, "$name-core")) {
-        if (-not (Test-Path (Join-Path $project "crates\$folder"))) { Stop-Selftest "missing crates\$folder after the rename" }
+    $failed = 0
+    foreach ($run in $runs) {
+        $run.Process.WaitForExit()
+        if ($run.Process.ExitCode) {
+            $failed++
+            Write-Host "FAILED $($run.Name)" -ForegroundColor Red
+            Get-Content $run.Log, "$($run.Log).err" | Select-Object -Last 60
+        } else { Write-Host "ok     $($run.Name)" -ForegroundColor Green }
     }
-    $leftovers = Get-ChildItem -Path $project -Recurse -File -Force |
-        Where-Object { $_.FullName -notmatch '[\\/](target|\.git|\.claude)[\\/]' } |
-        Select-String -CaseSensitive -List -Pattern '(?<![A-Za-z0-9_-])my-ap(?![a-z0-9])', '(?<![A-Za-z0-9_])my_ap(?![a-z0-9])', '(?<![A-Za-z0-9])My Ap(?![a-z0-9])'
-    if ($leftovers) { Stop-Selftest ('the old name is left in: ' + (($leftovers | ForEach-Object { "$($_.Path):$($_.LineNumber)" }) -join ', ')) }
-
-    Invoke-Step 'just ci (lint, Goose tests, Rust tests in debug and release, audit)' { just ci }
-    Invoke-Step 'plain cargo test (threads instead of one process per test)' { cargo test --workspace -q }
-    Invoke-Step 'the program runs' { cargo run -q -p $name }
-
-    Write-Host '== the release program does not contain the build folder' -ForegroundColor Cyan
-    cargo build -q --release
-    $message = cargo build --release --message-format json 2>$null | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.executable } | Select-Object -Last 1
-    $bytes = [System.Text.Encoding]::Latin1.GetString([System.IO.File]::ReadAllBytes($message.executable))
-    foreach ($folder in @((Split-Path -Leaf $parent), $env:USERNAME)) {
-        if ($bytes.Contains($folder)) { Stop-Selftest "the release program contains '$folder'" }
-    }
-
-    Write-Host '== an export whose name ends in _g links' -ForegroundColor Cyan
-    $snake = ConvertTo-SnakeName $name
-    Add-Content "crates/$name-core/goose/bridge/lib.goose" "export `"${snake}_mass_g`" fn mass_g(x: f64) -> f64 { return x }"
-    Set-Content "crates/$name-core/tests/suffix.rs" "#[test]`nfn links() {`n    ${snake}_core::testing::with_goose(|_| assert_eq!(unsafe { ${snake}_core::ffi::${snake}_mass_g(2.5) }, 2.5));`n}"
-    Invoke-Step 'the export is callable' { cargo test -q -p "$name-core" --test suffix }
-
-    Write-Host '== editing a Goose file rebuilds the bridge' -ForegroundColor Cyan
-    $kernels = Join-Path $project "crates\$name-core\goose\kernels\kernels.goose"
-    (Get-Item $kernels).LastWriteTime = Get-Date
-    $log = cargo build -p "$name-core" -v 2>&1 | Out-String
-    # Cargo 1.100 renamed the build script's executable from build-script-build
-    # to build_script_build; accept either.
-    if ($log -notmatch 'build[-_]script[-_]build') { Stop-Selftest 'the build script did not run again after a Goose edit' }
-} finally {
-    Pop-Location
+    exit $failed
 }
 
-Remove-Item -Recurse -Force $parent
-Write-Host ''
-Write-Host 'selftest passed: the template generates a project that passes every check.' -ForegroundColor Green
+# The space in the path is there on purpose.
+$work = Join-Path ([IO.Path]::GetTempPath()) "rgt selftest $Part"
+if (Test-Path $work) { Remove-Item $work -Recurse -Force }
+New-Item -ItemType Directory $work | Out-Null
+Set-Location $work
+$env:CARGO_TARGET_DIR = Join-Path $root "target\$Part"
+
+function Assert-That($Condition, [string]$What) {
+    if (-not $Condition) { Write-Host "FAILED: $What"; exit 1 }
+    Write-Host "ok: $What"
+}
+function New-Project {
+    & $rgnew @args
+    Assert-That ($LASTEXITCODE -eq 0) "rgnew $args"
+}
+function Invoke-Cargo {
+    cargo @args 2>&1 | ForEach-Object { "$_" } | Tee-Object -Variable lines | Out-Host
+    Assert-That ($LASTEXITCODE -eq 0) "cargo $args"
+    Assert-That (-not ($lines -match '^warning' -notmatch 'unused dependency|\(manifest\)')) "no warnings from cargo $args"
+}
+function Wait-Until([scriptblock]$Condition) {
+    foreach ($i in 1..100) { if (& $Condition) { return $true }; Start-Sleep -Milliseconds 100 }
+    return $false
+}
+# Starts a windowed program, runs $Body with its process, and closes it.
+function Test-Window([string]$Name, [scriptblock]$Body) {
+    $exe = Join-Path $env:CARGO_TARGET_DIR "debug\$Name.exe"
+    $app = Start-Process $exe -PassThru -RedirectStandardError (Join-Path $work 'stderr.txt')
+    $null = $app.Handle
+    try {
+        $title = { param($Text) Wait-Until { $app.Refresh(); $app.MainWindowTitle -like $Text } }
+        Assert-That (& $title $Name) "the window opens and is called $Name"
+        & $Body $title
+        [void]$app.CloseMainWindow()
+        Assert-That ($app.WaitForExit(5000) -and $app.ExitCode -eq 0) 'the window closes cleanly'
+    } finally { if (-not $app.HasExited) { $app.Kill() } }
+}
+
+switch ($Part) {
+    'command' {
+        New-Project my-app
+        Set-Location my-app
+        Invoke-Cargo run
+        git add -A
+        git -c user.name=t -c user.email=t@example.invalid commit -qm first
+        Invoke-Cargo build
+        Assert-That (-not (git status --porcelain)) 'git stays clean after a build'
+
+        Set-Content src\main.rs 'fn main() { println!("mine"); }'
+        & $rgnew -Add desktop
+        Assert-That ((Get-Content src\main.rs -Raw) -match 'mine') 'an add-on leaves my main.rs alone'
+        Assert-That (Test-Path src\main.desktop.rs) 'and puts its own next to it'
+
+        New-Item -ItemType Directory goose | Out-Null
+        Set-Content goose\lib.goose '// mine'
+        $before = Get-Content Cargo.toml -Raw
+        & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $rgnew -Add goose
+        Assert-That ($LASTEXITCODE -eq 1) 'an add-on never overwrites a file'
+        Assert-That ((Get-Content Cargo.toml -Raw) -eq $before -and -not (Test-Path goose\Cargo.toml)) 'and then changes nothing'
+
+        Set-Location $work
+        foreach ($bad in 'My-App', '1app', 'a b', 'goose', 'fn', 'my-app') {
+            & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $rgnew $bad
+            Assert-That ($LASTEXITCODE -eq 1) "refuses the name '$bad'"
+        }
+        powershell -NoProfile -ExecutionPolicy Bypass -File $rgnew old-shell goose
+        Assert-That ($LASTEXITCODE -eq 0) 'works in Windows PowerShell'
+    }
+    'goose' {
+        New-Project with-goose
+        Set-Location with-goose
+        & $rgnew -Add goose
+        Assert-That ($LASTEXITCODE -eq 0) 'Goose is added to an existing project'
+        Invoke-Cargo run --release --example speed
+        Get-Content "$PSScriptRoot\goose-check\lib.goose" -Raw | Set-Content goose\lib.goose -NoNewline
+        Copy-Item "$PSScriptRoot\goose-check\tests" . -Recurse
+        Invoke-Cargo test --test goose
+        Invoke-Cargo test --release --test goose
+        Invoke-Cargo test --doc -p goose
+        Add-Content goose\lib.goose 'export fn broken() -> i64 { return "text" }'
+        $text = (cargo build 2>&1 | ForEach-Object { "$_" }) -join "`n"
+        Assert-That ($LASTEXITCODE -and $text -match 'lib\.goose:\d+') 'a Goose mistake shows its file and line'
+    }
+    'desktop' {
+        New-Project my-window desktop
+        Set-Location my-window
+        Invoke-Cargo clippy
+        Invoke-Cargo build
+        Test-Window my-window {}
+    }
+    'game' {
+        New-Project my-game game goose
+        Set-Location my-game
+        cargo fmt --check
+        Assert-That ($LASTEXITCODE -eq 0) 'the code is formatted'
+        Invoke-Cargo clippy
+        Invoke-Cargo build
+        $shader = Join-Path (Get-Location) 'src\rect.wgsl'
+        $good = [IO.File]::ReadAllText($shader)
+        Test-Window my-game {
+            param($Title)
+            [IO.File]::WriteAllText($shader, $good.Replace('in.color;', 'in.colour;'))
+            Assert-That (& $Title '*rect.wgsl is broken*') 'a broken shader is reported in the title'
+            Assert-That ((Get-Content "$work\stderr.txt" -Raw) -match 'src/rect\.wgsl:\d+:\d+: .*colour') 'and in the terminal, with its line'
+            [IO.File]::WriteAllText($shader, $good)
+            Assert-That (& $Title 'my-game') 'the repaired shader loads without a restart'
+        }
+    }
+}
+Assert-That (-not (Get-ChildItem $work -Recurse -File -Force | Where-Object FullName -NotMatch '[\\/]\.git[\\/]' | Select-String 'rgt-app|rgt_app|rgnew' -List)) 'no trace of the template is left'
+Set-Location $root
+Remove-Item $work -Recurse -Force
+exit 0
