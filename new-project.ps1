@@ -119,7 +119,10 @@ foreach ($probe in @(@('rustup', 'run', 'stable', 'rustc', '--version'), @('rust
         if ($out -match 'rustc (\d+)\.(\d+)\.(\d+)') { $rustVersion = $matches; break }
     } catch { }
 }
-if ($rustVersion) {
+$templateRust = [regex]::Match([System.IO.File]::ReadAllText((Join-Path $dest 'rust-toolchain.toml')), 'channel = "([^"]*)"').Groups[1].Value
+if ($rustVersion -and [version]($rustVersion[0] -replace '^rustc ') -lt [version]$templateRust) {
+    Write-Host ('note: the installed {0} is older than the {1} this project needs; rustup downloads {1} on the first build.' -f $rustVersion[0], $templateRust) -ForegroundColor Yellow
+} elseif ($rustVersion) {
     $full = '{0}.{1}.{2}' -f $rustVersion[1], $rustVersion[2], $rustVersion[3]
     $minor = '{0}.{1}' -f $rustVersion[1], $rustVersion[2]
     $toolchainFile = Join-Path $dest 'rust-toolchain.toml'
@@ -171,7 +174,7 @@ New-Item -ItemType Directory -Force -Path $designDir, $handoffDir | Out-Null
 if (Get-Command cargo -ErrorAction SilentlyContinue) {
     Push-Location $dest
     try {
-        cargo fmt --all 2>$null
+        cargo fmt --all
         if ($LASTEXITCODE) { Write-Host 'warning: cargo fmt failed; run `just fmt` in the project.' -ForegroundColor Yellow }
     } finally {
         Pop-Location
@@ -188,6 +191,7 @@ if (-not $NoGit) {
         if ($userName -and $userEmail) {
             git -C $dest add -A
             git -C $dest commit -q -m 'Initial commit'
+            if ($LASTEXITCODE) { Write-Host 'warning: the first commit failed (see above); commit the project yourself.' -ForegroundColor Yellow }
         } else {
             Write-Host 'note: git has no user name or email set, so there is no first commit yet.' -ForegroundColor Yellow
         }

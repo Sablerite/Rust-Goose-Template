@@ -241,6 +241,22 @@ fn generate_c(goose: &Path, root: &Path, c_file: &Path, header: &Path, mode: Mod
     for line in stderr.lines().filter(|l| l.contains(": warning:")) {
         println!("cargo::warning=goose: {line}");
     }
+    if mode == Mode::Release {
+        hide_build_path(root, c_file);
+    }
+}
+
+/// Goose writes each source file's full path into the C for its error
+/// messages. A shipped program should not carry the build machine's folders,
+/// so release builds say `goose/kernels/...` instead.
+fn hide_build_path(root: &Path, c_file: &Path) {
+    let Some(crate_dir) = root.ancestors().nth(3).and_then(Path::to_str) else {
+        return;
+    };
+    let prefix = format!("{}/", crate_dir.replace('\\', "/"));
+    fs::read_to_string(c_file)
+        .and_then(|c| fs::write(c_file, c.replace(&prefix, "")))
+        .unwrap_or_else(|e| fail(&format!("could not rewrite {}: {e}", c_file.display())));
 }
 
 /// Windows only: point bindgen at the LLVM install when LIBCLANG_PATH is unset,
@@ -296,7 +312,8 @@ fn generate_bindings(header: &Path, out: &Path, target: &str) {
         .unwrap_or_else(|e| fail(&format!("could not write {}: {e}", out.display())));
 }
 
-/// Removes Goose's C name decorations, token by token:
+/// Removes Goose's C name decorations, token by token (function names, which
+/// the linker looks up, stay as they are):
 /// `ns_Type_gN` (where `N` is the length of `ns`) and `Type_g` become `Type`,
 /// and a field `name_g` becomes `name` (as `r#name` if it is a Rust keyword).
 /// A clash this creates shows up as a duplicate-definition compile error.
@@ -304,6 +321,7 @@ fn clean_goose_names(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.char_indices().peekable();
     let mut prev_is_ident = false;
+    let mut after_fn = false;
     while let Some((start, c)) = chars.next() {
         let starts_ident = (c.is_ascii_alphabetic() || c == '_') && !prev_is_ident;
         if !starts_ident {
@@ -320,7 +338,13 @@ fn clean_goose_names(text: &str) -> String {
                 break;
             }
         }
-        out.push_str(&clean_identifier(&text[start..end]));
+        let ident = &text[start..end];
+        if after_fn {
+            out.push_str(ident);
+        } else {
+            out.push_str(&clean_identifier(ident));
+        }
+        after_fn = ident == "fn";
         prev_is_ident = true;
     }
     out

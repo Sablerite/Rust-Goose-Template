@@ -2,7 +2,9 @@
 # a line to override the default. An environment variable of the same name
 # takes precedence over what is written here.
 [env]
-# Which goose to use (default: the one on PATH).
+# Which goose Cargo builds with (default: the one on PATH). The `just`
+# recipes run goose themselves and cannot see this file, so set GOOSE as an
+# environment variable instead to change both.
 # GOOSE = "C:\\path\\to\\goose.exe"
 
 # The C compiler for the Goose code: "clang-cl" (default, fastest), "cl"

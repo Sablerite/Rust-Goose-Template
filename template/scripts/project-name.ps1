@@ -11,8 +11,9 @@ $script:ReservedProjectNames = @(
     'ref', 'return', 'self', 'static', 'struct', 'super', 'trait', 'true', 'type', 'unsafe', 'use',
     'where', 'while', 'abstract', 'become', 'box', 'do', 'final', 'gen', 'macro', 'override', 'priv',
     'try', 'typeof', 'unsized', 'virtual', 'yield',
-    # Rust's own crates
+    # Rust's own crates and the ones every project uses
     'core', 'std', 'alloc', 'test', 'proc_macro',
+    'bindgen', 'cc', 'divan', 'proptest', 'windows_sys',
     # Goose keywords and the project's fixed names
     'import', 'namespace', 'export', 'simd', 'recursive', 'var', 'pad', 'reusable', 'guard', 'defer',
     'block', 'null', 'bool', 'varint', 'thread_fn', 'goose', 'kernels', 'bridge', 'main',

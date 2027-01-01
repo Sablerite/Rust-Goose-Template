@@ -7,6 +7,11 @@
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+$env:GIT_CONFIG_COUNT = '2'
+$env:GIT_CONFIG_KEY_0 = 'user.name'
+$env:GIT_CONFIG_VALUE_0 = 'selftest'
+$env:GIT_CONFIG_KEY_1 = 'user.email'
+$env:GIT_CONFIG_VALUE_1 = 'selftest@example.invalid'
 # Generated as `my-ap` (a "typo" whose fix, my-app, appears in the docs as an
 # example that the rename must leave alone), then renamed to $name.
 $oldName = 'my-ap'
@@ -100,8 +105,8 @@ foreach ($case in $renameCases) {
     $got = Rename-ProjectText -Text $case[2] -OldName $case[0] -NewName $case[1]
     if ($got -cne $case[3]) { Stop-Selftest ("renaming {0} -> {1}: '{2}' became '{3}', expected '{4}'" -f $case[0], $case[1], $case[2], $got, $case[3]) }
 }
-foreach ($fixed in @('src', 'lib', 'build', 'tests', 'assets', 'data', 'config', 'docs', 'scripts', 'platform', 'crates', 'target')) {
-    if (-not (Test-ProjectName $fixed)) { Stop-Selftest "'$fixed' is accepted as a project name, but it is a fixed folder or file name" }
+foreach ($fixed in @('src', 'lib', 'build', 'tests', 'assets', 'data', 'config', 'docs', 'scripts', 'platform', 'crates', 'target', 'cc', 'bindgen')) {
+    if (-not (Test-ProjectName $fixed)) { Stop-Selftest "'$fixed' is accepted as a project name, but the project already uses it" }
 }
 
 Push-Location $project
@@ -113,10 +118,13 @@ try {
     if ($LASTEXITCODE -eq 0 -or $refusal -notmatch 'uncommitted changes' -or (Test-Path (Join-Path $project "crates\$name"))) {
         Stop-Selftest "rename-app did not refuse to run with uncommitted changes: $refusal"
     }
+    $forced = pwsh -NoLogo -NoProfile -File scripts/rename-app.ps1 $name -Force 2>&1 | Out-String
+    if ($LASTEXITCODE -or $forced -match 'git checkout') { Stop-Selftest "a forced rename over uncommitted work failed or suggests discarding that work: $forced" }
+    git checkout -q .
+    git clean -fdq crates
     Remove-Item $scratch
-    $global:LASTEXITCODE = 0
 
-    Invoke-Step "just rename-app $name -Force" { just rename-app $name -Force }
+    Invoke-Step "just rename-app $name" { just rename-app $name }
 
     Write-Host '== the old name is gone, and names that only start with it are intact' -ForegroundColor Cyan
     foreach ($folder in @($name, "$name-core")) {
@@ -132,6 +140,20 @@ try {
     Invoke-Step 'just ci (lint, Goose tests, Rust tests in debug and release, audit)' { just ci }
     Invoke-Step 'plain cargo test (threads instead of one process per test)' { cargo test --workspace -q }
     Invoke-Step 'the program runs' { cargo run -q -p $name }
+
+    Write-Host '== the release program does not contain the build folder' -ForegroundColor Cyan
+    cargo build -q --release
+    $message = cargo build --release --message-format json 2>$null | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.executable } | Select-Object -Last 1
+    $bytes = [System.Text.Encoding]::Latin1.GetString([System.IO.File]::ReadAllBytes($message.executable))
+    foreach ($folder in @((Split-Path -Leaf $parent), $env:USERNAME)) {
+        if ($bytes.Contains($folder)) { Stop-Selftest "the release program contains '$folder'" }
+    }
+
+    Write-Host '== an export whose name ends in _g links' -ForegroundColor Cyan
+    $snake = ConvertTo-SnakeName $name
+    Add-Content "crates/$name-core/goose/bridge/lib.goose" "export `"${snake}_mass_g`" fn mass_g(x: f64) -> f64 { return x }"
+    Set-Content "crates/$name-core/tests/suffix.rs" "#[test]`nfn links() {`n    ${snake}_core::testing::with_goose(|_| assert_eq!(unsafe { ${snake}_core::ffi::${snake}_mass_g(2.5) }, 2.5));`n}"
+    Invoke-Step 'the export is callable' { cargo test -q -p "$name-core" --test suffix }
 
     Write-Host '== editing a Goose file rebuilds the bridge' -ForegroundColor Cyan
     $kernels = Join-Path $project "crates\$name-core\goose\kernels\kernels.goose"

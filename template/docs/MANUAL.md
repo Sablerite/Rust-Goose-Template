@@ -64,7 +64,8 @@ the Rust code and checks that everything still builds.
 
 - It only runs when git shows no uncommitted changes, so one line undoes
   it: `git checkout . ; git clean -fd crates`. Add `-Force` to run it
-  anyway.
+  anyway, but then do not undo it with that line: it would throw away your
+  uncommitted work too. Rename back to the old name instead.
 - Nothing changes until every check has passed (including that no editor
   or terminal is holding a crate folder open). If something still fails
   part-way, it puts back what it already changed.
@@ -181,7 +182,9 @@ On every `cargo build`, the bridge's build script:
 3. Removes Goose's C name decorations, so Rust sees `Summary { count, .. }`
    instead of `kernels_Summary_g7 { count_g, .. }`.
 4. Compiles the C with clang-cl at `-O2` (in release), exactly the
-   optimization `goose build` uses, and links it.
+   optimization `goose build` uses, and links it. Release builds also
+   drop the build machine's folder names from the program, in Goose's error
+   messages (`goose/kernels/...`) and in Rust's (`trim-paths`).
 
 The script reruns whenever a file under `goose/` changes, a setting
 changes, or the `goose` executable itself changes. So Rust can never call
@@ -279,7 +282,7 @@ The example adds a dot product. Replace `dot` with your own function.
 
 ```goose
 /// The dot product of two series of the same length.
-fn dot(x: const f64[:], y: const f64[:]) -> f64 {
+checkfree simd fn dot(x: const f64[:], y: const f64[:]) -> f64 {
     assert(x.len == y.len);
     var total = 0.0;
     for i in x.len { total += x[i] * y[i]; }
@@ -287,8 +290,9 @@ fn dot(x: const f64[:], y: const f64[:]) -> f64 {
 }
 ```
 
-The `assert` also lets Goose remove every bounds check in the loop (see
-`just bce`).
+The `assert` also lets Goose remove every bounds check in the loop.
+`checkfree` turns a check that could not be removed into a compile error,
+and `simd` builds the function for each CPU level (section 7).
 
 **2. Export it** in `crates/rgt-app-core/goose/bridge/lib.goose`. The C name
 starts with `rgt_app_`, which keeps it from clashing with other C code:
@@ -479,8 +483,9 @@ explains what is underneath, so new methods keep the same guarantees.
    when Rust code must match Goose. Signed overflow aborts in Goose debug
    builds and wraps in release, like Rust's.
 6. **Data stack size.** Goose keeps growing data in data stacks with 2 GiB of
-   address space each by default. Cap input sizes in the safe method (as
-   `MAX_PRIMES_N` does), or raise `GOOSE_STACK_RESERVE` (section 12).
+   address space each by default. Work in blocks (as `count_primes`
+   does), cap input sizes in the safe method, or raise
+   `GOOSE_STACK_RESERVE` (section 12).
 7. **Goose workers end before the export returns.** Shutting down while a
    `thread_fn` worker still runs is a runtime error.
 8. **Every `unsafe` block says why it is sound** in a `// SAFETY:` comment,
@@ -507,10 +512,18 @@ annotations.
 - **Remove bounds checks.** `just bce` shows, line by line, which bounds
   checks Goose could not prove unnecessary. An `assert` on lengths before a
   loop (as in `saxpy` and `dot`) usually removes them all, and then the
-  loop vectorizes.
+  loop vectorizes. Mark the function `checkfree` to keep it that way.
 - **`simd fn`** builds a function for several CPU instruction sets and
   picks the widest one at run time. Use it for byte and float kernels.
   It works because the C compiler is clang.
+- **Sum floats in lanes.** Float additions must happen in the order
+  written, so a single running total adds one value at a time. `sum` in
+  `kernels.goose` keeps eight totals and adds them up at the end, which was
+  about 7 times faster in testing. The last digits can differ from a plain
+  left-to-right sum, so the Rust twin uses the same lanes.
+- **Work in blocks that fit the cache.** `count_primes` sieves 128 KiB at a
+  time instead of one huge array. Counting to 200 million was about 8 times
+  faster that way, with under 1 MiB of memory instead of 100 MB.
 - **Data layout is where Goose wins memory.** Nested data is stored
   inline, `varint` fields take only the bytes their values need, and links
   can be 4-byte relative offsets instead of 8-byte pointers. Freeing a
@@ -525,7 +538,7 @@ annotations.
 | `goose/tests/*.goose`    | Each Goose function is right on its own, with Goose's runtime checks on                                                            |
 | `tests/bridge.rs`        | Each Goose function gives exactly the same answer as its Rust twin                                                                 |
 | `tests/properties.rs`    | The same, on thousands of random inputs: empty, NaN, infinities, subnormals, extremes. A failure prints the smallest failing input |
-| `tests/safety.rs`        | Each safety rule in section 6, including that a broken Goose check really ends the process (tested in a child process)             |
+| `tests/safety.rs`        | The safety rules in section 6, including that a broken Goose check really ends the process (tested in a child process)             |
 | `tests/memory.rs`        | Repeated calls do not grow memory, and shutting down returns Goose's memory                                                        |
 | `src/lib.rs` (doc tests) | The API example works, and moving `Goose` to another thread does not compile                                                       |
 | the build itself         | Every generated struct's size and field offsets match the C header                                                                 |
@@ -724,7 +737,7 @@ Each can be set as an environment variable or, for this project only, in
 
 | Setting               | Default                     | What it does                                             |
 | --------------------- | --------------------------- | -------------------------------------------------------- |
-| `GOOSE`               | `goose` on PATH             | The goose executable                                     |
+| `GOOSE`               | `goose` on PATH             | The goose executable. As an environment variable it also applies to the `just` recipes; in `.cargo/config.toml`, only to Cargo |
 | `GOOSE_C_COMPILER`    | `clang-cl`                  | `clang-cl`, `cl` (MSVC), or a full path                  |
 | `GOOSE_PROFILE`       | follows Cargo               | `debug` or `release`, regardless of Cargo's profile      |
 | `GOOSE_STACK_RESERVE` | `2G`                        | Address space per Goose data stack, `64K` to `256T`      |

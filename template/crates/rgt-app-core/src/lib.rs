@@ -36,10 +36,6 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// The largest `n` [`Goose::count_primes`] accepts. One byte per odd number
-/// limits the flags to 512 MiB on a Goose data stack (2 GiB by default).
-pub const MAX_PRIMES_N: u32 = 1 << 30;
-
 /// Set while a runtime is running anywhere in this process.
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
@@ -155,18 +151,11 @@ impl Goose {
 
     /// How many primes are at most `n`.
     ///
-    /// Numbers in, a number back.
-    ///
-    /// # Panics
-    ///
-    /// If `n` is larger than [`MAX_PRIMES_N`].
+    /// Numbers in, a number back. Any `n` is fine: the sieve works in blocks
+    /// and needs less than 1 MiB even for `u32::MAX`.
     pub fn count_primes(&self, n: u32) -> u64 {
-        assert!(
-            n <= MAX_PRIMES_N,
-            "count_primes: n must be at most {MAX_PRIMES_N}, got {n}"
-        );
-        // SAFETY: the runtime runs on this thread, and `n` is small enough for
-        // the sieve to fit in a Goose data stack.
+        // SAFETY: the runtime runs on this thread, and no `u32` makes the
+        // sieve overflow or outgrow a Goose data stack.
         let count = unsafe { ffi::rgt_app_count_primes(i64::from(n)) };
         u64::try_from(count).expect("a count is never negative")
     }

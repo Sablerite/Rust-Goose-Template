@@ -85,8 +85,8 @@ fn summary_agrees() {
 #[test]
 fn count_primes_agrees() {
     with_goose(|goose| {
-        runner(500)
-            .run(&(0u32..100_000), |n| {
+        runner(100)
+            .run(&(0u32..2_000_000), |n| {
                 prop_assert_eq!(goose.count_primes(n), reference::count_primes(n));
                 Ok(())
             })

@@ -41,10 +41,13 @@ fn prime_counts_match_trial_division() {
 #[test]
 fn count_primes_matches_reference() {
     with_goose(|goose| {
-        for n in [0, 1, 2, 3, 100, 7919, 1_000_000] {
+        for n in [262_143, 262_144, 262_145, 262_146, 524_287, 524_289] {
             assert_eq!(goose.count_primes(n), reference::count_primes(n), "n = {n}");
         }
-        assert_eq!(goose.count_primes(1_000_000), 78_498);
+        for (n, count) in [(1_000_000, 78_498), (10_000_000, 664_579)] {
+            assert_eq!(goose.count_primes(n), count, "Goose n = {n}");
+            assert_eq!(reference::count_primes(n), count, "Rust n = {n}");
+        }
     });
 }
 

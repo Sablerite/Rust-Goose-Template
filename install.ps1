@@ -30,17 +30,20 @@ $begin = '# >>> rust-goose-template >>>'
 $end = '# <<< rust-goose-template <<<'
 $profilePath = $PROFILE.CurrentUserAllHosts
 $completionDir = Join-Path $HOME '.config\rust-goose-template'
-$utf8NoBom = New-Object System.Text.UTF8Encoding $false
+$oldShell = $PSVersionTable.PSVersion.Major -lt 6
+$profileEncoding = New-Object System.Text.UTF8Encoding $oldShell
+$readEncoding = $profileEncoding
+if ($oldShell) { $readEncoding = [System.Text.Encoding]::Default }
 
 # The profile without any block this script added before.
 $existing = ''
-if (Test-Path $profilePath) { $existing = [System.IO.File]::ReadAllText($profilePath) }
+if (Test-Path $profilePath) { $existing = [System.IO.File]::ReadAllText($profilePath, $readEncoding) }
 $pattern = '(?s)\r?\n?' + [regex]::Escape($begin) + '.*?' + [regex]::Escape($end) + '\r?\n?'
 $cleaned = [regex]::Replace($existing, $pattern, "`n").TrimEnd()
 
 if ($Uninstall) {
     if ($cleaned) { $cleaned += "`n" }
-    if (Test-Path $profilePath) { [System.IO.File]::WriteAllText($profilePath, $cleaned, $utf8NoBom) }
+    if (Test-Path $profilePath) { [System.IO.File]::WriteAllText($profilePath, $cleaned, $profileEncoding) }
     if (Test-Path $completionDir) { Remove-Item -Recurse -Force $completionDir }
     Write-Host ('Removed rgnew from {0}. Open a new shell for it to take effect.' -f $profilePath) -ForegroundColor Green
     exit 0
@@ -64,7 +67,7 @@ if (-not $NoCompletions) {
         if (Get-Command $tool[0] -ErrorAction SilentlyContinue) {
             $file = Join-Path $completionDir ($tool[0] + '.ps1')
             $script = (& $tool[0] $tool[1] $tool[2]) -join "`n"
-            [System.IO.File]::WriteAllText($file, $script + "`n", $utf8NoBom)
+            [System.IO.File]::WriteAllText($file, $script + "`n", $profileEncoding)
             $lines += ('if (Test-Path {0}) {{ . {0} }}' -f (ConvertTo-Quoted $file))
         }
     }
@@ -76,7 +79,7 @@ if (-not (Test-Path $profileDir)) { New-Item -ItemType Directory -Force -Path $p
 $newProfile = $cleaned
 if ($newProfile) { $newProfile += "`n`n" }
 $newProfile += ($lines -join "`n") + "`n"
-[System.IO.File]::WriteAllText($profilePath, $newProfile, $utf8NoBom)
+[System.IO.File]::WriteAllText($profilePath, $newProfile, $profileEncoding)
 
 Write-Host ('Added rgnew to {0}.' -f $profilePath) -ForegroundColor Green
 Write-Host 'Open a new shell, then run: rgnew my-app'

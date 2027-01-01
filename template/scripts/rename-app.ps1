@@ -42,7 +42,7 @@ if ($Extra -or $NewName -match '[\\/.]') {
 }
 $root = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).Path.TrimEnd('\', '/')
 . (Join-Path $PSScriptRoot 'project-name.ps1')
-$undo = 'git checkout . ; git clean -fd crates'
+$undo = $null
 
 function Stop-WithError([string]$Message) {
     Write-Host "error: $Message" -ForegroundColor Red
@@ -70,16 +70,22 @@ if ($NewName -ceq $oldName) { Stop-WithError ("the project is already named '{0}
 # --- Only when the rename can be undone, unless forced ------------------------
 
 $hasGit = (Test-Path -LiteralPath (Join-Path $root '.git')) -and [bool](Get-Command git -ErrorAction SilentlyContinue)
+if ($hasGit) {
+    $changes = git -C $root status --porcelain
+    $gitFailed = [bool]$LASTEXITCODE
+    if (-not $gitFailed -and -not $changes) { $undo = 'git checkout . ; git clean -fd crates' }
+}
 if (-not $Force) {
     if (-not $hasGit) {
         Stop-WithError 'this project is not a git repository, so a rename could not be undone. Run again with -Force to rename anyway.'
     }
-    $changes = git -C $root status --porcelain
-    if ($LASTEXITCODE) { Stop-WithError 'git status failed, so it is not safe to rename. Fix the git error above, or run again with -Force.' }
+    if ($gitFailed) { Stop-WithError 'git status failed, so it is not safe to rename. Fix the git error above, or run again with -Force.' }
     if ($changes) {
         Stop-WithError 'git shows uncommitted changes. Commit them first so the rename can be undone, or run again with -Force.'
     }
 }
+$undoHint = "To undo it, rename back: just rename-app $oldName -Force"
+if ($undo) { $undoHint = "To undo it: $undo" }
 
 # --- Work out every change before making any ---------------------------------
 
@@ -92,7 +98,7 @@ function Test-Skipped([string]$FullName) {
     $parts = @($relative -split '[\\/]')
     if ($parts[0] -in @('target', '.git', '.claude')) { return $true }
     if ($parts.Count -ge 2 -and $parts[0] -eq 'docs' -and $parts[1] -eq 'design') { return $true }
-    return ($relative -in @('Cargo.lock', 'scripts\project-name.ps1', 'scripts\rename-app.ps1'))
+    return (($parts -join '/') -in @('Cargo.lock', 'scripts/project-name.ps1', 'scripts/rename-app.ps1'))
 }
 
 $all = @(Get-ChildItem -LiteralPath $root -Recurse -Force | Where-Object { -not (Test-Skipped $_.FullName) })
@@ -128,9 +134,17 @@ foreach ($move in $moves) {
     $probe = $move.Old + '.rename-check'
     try {
         Rename-Item -LiteralPath $move.From -NewName $probe
-        Rename-Item -LiteralPath (Join-Path $move.Parent $probe) -NewName $move.Old
     } catch {
         Stop-WithError ('{0} cannot be renamed right now; close any editor, terminal or program using it and run again. Nothing was changed.' -f $move.From.Substring($root.Length + 1))
+    }
+    for ($try = 1; $true; $try++) {
+        try {
+            Rename-Item -LiteralPath (Join-Path $move.Parent $probe) -NewName $move.Old
+            break
+        } catch {
+            if ($try -ge 10) { Stop-WithError ('another program is holding {0} open, so it is still called {1}. Rename it back to {2}, then run again.' -f $move.Parent, $probe, $move.Old) }
+            Start-Sleep -Milliseconds 200
+        }
     }
 }
 
@@ -181,11 +195,11 @@ Push-Location -LiteralPath $root
 try {
     # The new name changes line lengths, so re-wrap both languages.
     if (Get-Command just -ErrorAction SilentlyContinue) { just fmt } else { cargo fmt --all }
-    if ($LASTEXITCODE) { Stop-WithError "formatting failed after the rename. To undo it: $undo" }
+    if ($LASTEXITCODE) { Stop-WithError "formatting failed after the rename. $undoHint" }
     Write-Host 'Checking that the project still builds...'
     cargo check --workspace --all-targets -q
     if ($LASTEXITCODE) {
-        Stop-WithError "the project no longer builds after the rename. ``git diff`` shows every change; to undo it: $undo"
+        Stop-WithError "the project no longer builds after the rename. ``git diff`` shows every change. $undoHint"
     }
 } finally {
     Pop-Location
@@ -195,14 +209,14 @@ try {
 
 Write-Host ''
 Write-Host 'Done. Review the changes with `git diff`, then commit them.'
-Write-Host "To undo instead: $undo"
+Write-Host $undoHint
 if ((Split-Path -Leaf $root) -ceq $oldName) {
     Write-Host 'The project folder still has the old name. Rename it from its parent folder:'
     Write-Host ('  cd ..; Rename-Item "{0}" "{1}"' -f $oldName, $NewName)
 }
 if ($hasGit) {
-    $remote = git -C $root remote get-url origin 2>$null
-    if ($LASTEXITCODE -eq 0 -and $remote) {
+    if ((git -C $root remote) -contains 'origin') {
+        $remote = git -C $root remote get-url origin
         Write-Host ('The git remote still points to {0}.' -f $remote)
         Write-Host 'If you rename the repository on GitHub, update it with: git remote set-url origin <new url>'
     }

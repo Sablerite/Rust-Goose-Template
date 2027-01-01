@@ -40,9 +40,9 @@ fn limit(base: u64) -> u64 {
 }
 
 #[test]
-fn repeated_calls_do_not_grow_memory() {
+fn memory_is_reused_between_calls_and_returned_at_shutdown() {
     with_goose(|goose| {
-        let first = goose.count_primes(2_000_000); // warm up: the data stack commits its pages
+        let first = goose.count_primes(2_000_000);
         let base = current_commit();
         for _ in 0..50 {
             assert_eq!(goose.count_primes(2_000_000), first);
@@ -53,24 +53,22 @@ fn repeated_calls_do_not_grow_memory() {
             "commit grew from {base} to {after} bytes over 50 calls"
         );
     });
-}
 
-#[test]
-fn shutdown_returns_goose_memory() {
-    let before = current_commit();
-    let mut during = 0;
-    with_goose(|goose| {
-        // Well over the allowed drift, so a leak could not hide in it.
-        goose.count_primes(64_000_000);
-        during = current_commit();
-    });
+    let base = current_commit();
+    let mut during = base;
+    for _ in 0..100 {
+        with_goose(|goose| {
+            goose.count_primes(300_000);
+            during = during.max(current_commit());
+        });
+    }
     let after = current_commit();
     assert!(
-        during > limit(before),
-        "the work should have committed memory: {before} -> {during}"
+        during > base + (64 << 10),
+        "a runtime should have committed memory: {base} -> {during}"
     );
     assert!(
-        after <= limit(before),
-        "shutdown kept memory: {before} before, {during} during, {after} after"
+        after <= limit(base),
+        "100 restarts kept memory: {base} before, {after} after"
     );
 }

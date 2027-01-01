@@ -56,11 +56,14 @@ if (-not (Find-Tool 'cargo')) {
 # Goose, compared with .goose-version.
 $goose = $env:GOOSE
 if (-not $goose) { $goose = Find-Tool 'goose' }
+$offPath = $null
 if (-not $goose -and $env:LOCALAPPDATA) {
     $candidate = Join-Path $env:LOCALAPPDATA 'Programs\goose\goose.exe'
-    if (Test-Path $candidate) { $goose = $candidate }
+    if (Test-Path $candidate) { $offPath = $candidate }
 }
-if (-not $goose -or -not (Test-Path $goose)) {
+if ($offPath) {
+    Write-Check 'Goose' 'FAIL' ('{0} is not on PATH, which the just recipes need. Add its folder to PATH, or set GOOSE to its full path' -f $offPath)
+} elseif (-not $goose -or -not (Test-Path $goose)) {
     Write-Check 'Goose' 'FAIL' 'goose not found. Install Goose, or set GOOSE to its full path'
 } else {
     $installed = Get-FirstLine $goose @('version')
@@ -90,12 +93,29 @@ if ($onWindows) {
             Write-Check 'C compiler' 'warn' 'clang-cl not found: Goose code will build with MSVC cl (2-12% slower). Fix: winget install LLVM.LLVM'
         }
     }
-    $libclangDir = $env:LIBCLANG_PATH
-    if (-not $libclangDir) { $libclangDir = $llvmBin }
-    if (Test-Path (Join-Path $libclangDir 'libclang.dll')) {
-        Write-Check 'libclang' 'ok' (Join-Path $libclangDir 'libclang.dll')
+    $libclang = Join-Path $llvmBin 'libclang.dll'
+    if ($env:LIBCLANG_PATH) { $libclang = Join-Path $env:LIBCLANG_PATH 'libclang.dll' }
+    elseif (-not (Test-Path $libclang)) { $libclang = Find-Tool 'libclang.dll' }
+    if ($libclang -and (Test-Path $libclang)) {
+        Write-Check 'libclang' 'ok' $libclang
     } else {
         Write-Check 'libclang' 'FAIL' 'libclang.dll not found. Install LLVM (winget install LLVM.LLVM) or set LIBCLANG_PATH'
+    }
+}
+
+if ($onWindows) {
+    $vsTools = $null
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (Test-Path $vswhere) {
+        $vsTools = Get-FirstLine $vswhere @('-latest', '-products', '*', '-requiresAny', '-requires',
+            'Microsoft.VisualStudio.Component.VC.Tools.x86.x64', 'Microsoft.VisualStudio.Component.VC.Tools.ARM64',
+            '-property', 'installationPath')
+    }
+    if (-not $vsTools -and $env:VCINSTALLDIR) { $vsTools = $env:VCINSTALLDIR }
+    if ($vsTools) {
+        Write-Check 'MSVC linker' 'ok' $vsTools
+    } else {
+        Write-Check 'MSVC linker' 'FAIL' 'Visual Studio''s C++ build tools not found. Install: winget install Microsoft.VisualStudio.2022.BuildTools, with "Desktop development with C++"'
     }
 }
 

@@ -5,14 +5,14 @@ members = ["crates/rgt-app", "crates/rgt-app-core"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.101"
 publish = false
 
 [workspace.dependencies]
 rgt-app-core = { path = "crates/rgt-app-core" }
 # Build: Goose's header -> Rust declarations, and Goose's C -> a static library.
 bindgen = "0.73.2"
-cc = "1.11.3"
+cc = "1.16.0"
 # Tests and benchmarks: process memory readings (Windows), random inputs, timing.
 windows-sys = { version = "0.61.2", features = [
     "Win32_System_ProcessStatus",
@@ -38,3 +38,7 @@ cast_possible_wrap = "warn"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+trim-paths = "all"
+
+[profile.dev.package.proptest]
+opt-level = 2

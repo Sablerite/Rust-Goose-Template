@@ -5,9 +5,10 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-# This crate links the Goose runtime. Declaring it lets Cargo refuse a build
-# that would link two copies (two `goose_init` symbols) into one program.
-links = "rgt_app_goose"
+# This crate links the Goose runtime. Every project made this way declares the
+# same name, so Cargo refuses a build that would link two copies (two
+# `goose_init` symbols) into one program.
+links = "goose_runtime"
 
 [lints]
 workspace = true

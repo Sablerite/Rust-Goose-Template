@@ -17,6 +17,12 @@ fn main() {
     let s = kernels::summary(xs);
     assert(s.count == 3 && s.min == -1.5 && s.max == 4.5 && s.mean == 2.0);
 
+    // Longer than one group of lanes, with a remainder.
+    var long: f64[>..] = [];
+    for i in 21 { long.push(i - 4.0); }
+    let l = kernels::summary(long);
+    assert(l.count == 21 && l.min == -4.0 && l.max == 16.0 && l.mean == 6.0);
+
     // The totals carry over from one call to the next.
     var t = kernels::Totals { count: 0, sum: 0.0 };
     kernels::accumulate(t, xs);

@@ -9,7 +9,7 @@ use std::panic;
 use std::process::Command;
 use std::thread;
 
-use rgt_app_core::{Goose, MAX_PRIMES_N, StartError, Totals, ffi, testing::with_goose};
+use rgt_app_core::{Goose, StartError, Totals, ffi, testing::with_goose};
 
 #[test]
 fn start_twice_is_rejected() {
@@ -47,12 +47,6 @@ fn panic_inside_with_goose_still_shuts_down() {
 #[should_panic(expected = "saxpy: y has 3 elements but x has 2")]
 fn mismatched_lengths_panic_in_rust() {
     with_goose(|goose| goose.saxpy(&mut [0.0; 3], &[1.0; 2], 1.0));
-}
-
-#[test]
-#[should_panic(expected = "count_primes: n must be at most")]
-fn oversized_input_panics_in_rust() {
-    with_goose(|goose| goose.count_primes(MAX_PRIMES_N + 1));
 }
 
 #[test]
