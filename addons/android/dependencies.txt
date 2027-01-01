@@ -1,0 +1,2 @@
+uniffi@0.33
+--dev uniffi@0.33 --features cli

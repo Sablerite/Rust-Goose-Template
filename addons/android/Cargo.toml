@@ -1,0 +1,3 @@
+[lib]
+name = "app"
+crate-type = ["cdylib", "lib"]

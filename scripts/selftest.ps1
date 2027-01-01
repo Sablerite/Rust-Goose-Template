@@ -1,11 +1,12 @@
 # Creates throwaway projects with every add-on, then builds, tests and runs
 # them, all at once. Run it with: pwsh scripts\selftest.ps1 [part]
+# The Android app is built, but not started on a phone.
 param([string]$Part)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $rgnew = Join-Path $root 'new-project.ps1'
-$parts = 'command', 'goose', 'desktop', 'game'
+$parts = 'command', 'goose', 'desktop', 'game', 'android'
 
 if (-not $Part) {
     $shell = (Get-Process -Id $PID).Path
@@ -116,6 +117,31 @@ switch ($Part) {
         Invoke-Cargo clippy
         Invoke-Cargo build
         Test-Window my-window {}
+    }
+    'android' {
+        New-Project my-phone android goose
+        Set-Location my-phone
+        # Keeps the compiled libraries between runs.
+        New-Item -ItemType Directory -Force $env:CARGO_TARGET_DIR | Out-Null
+        New-Item -ItemType Junction target -Target $env:CARGO_TARGET_DIR | Out-Null
+        $library = Get-Content src\lib.rs -Raw
+        Set-Content src\lib.rs $library.Replace('from Rust")', 'from {}", goose::Goose::start().dot(&[1.0], &[1.0]))')
+        Invoke-Cargo clippy
+        if (-not $env:JAVA_HOME) { $env:JAVA_HOME = "$env:ProgramFiles\Android\Android Studio\jbr" }
+        if (-not $env:ANDROID_HOME) { $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk" }
+        & android\gradlew.bat --no-daemon -p android --console plain assembleDebug assembleRelease
+        $built = $LASTEXITCODE -eq 0
+        [IO.Directory]::Delete((Join-Path (Get-Location) 'target'))
+        Assert-That $built 'the debug and release apps build'
+        foreach ($kind in 'debug', 'release') {
+            $apk = Get-ChildItem android\app\build\outputs\apk\$kind -Filter *.apk
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $zip = [IO.Compression.ZipFile]::OpenRead($apk.FullName)
+            $names = $zip.Entries.FullName
+            $zip.Dispose()
+            Assert-That ('lib/arm64-v8a/libapp.so' -in $names -and 'lib/x86_64/libapp.so' -in $names) "the $kind app holds the Rust library ($([int]($apk.Length / 1MB)) MB)"
+        }
+        Assert-That ((git status --porcelain --untracked-files=all) -notmatch 'build/|\.gradle/|target') 'git ignores the build output'
     }
     'game' {
         New-Project my-game game goose
