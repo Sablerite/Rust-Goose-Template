@@ -10,6 +10,20 @@ cd my-game
 cargo run
 ```
 
+## Set up a PC
+
+Run this once, in this folder. It installs Rust, the C++ build tools and Git if
+they are missing, and adds the `rgnew` command. The words at the end add the
+tools for those add-ons, and can be left out.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File setup.ps1 goose android
+```
+
+Run it again after moving this folder.
+
+## Add to a project later
+
 To add something to a project that already exists, run this in its folder:
 
 ```powershell
@@ -25,6 +39,7 @@ add-on's version is saved next to it to merge by hand.
 | --- | --- |
 | `game` | A window, keyboard and mouse input, a steady game loop and GPU drawing, as a starting point for an engine. Built on `winit` and `wgpu`. |
 | `desktop` | A window with buttons, text and other controls, built on `egui`. |
+| `android` | An Android app with its screens in Kotlin and the work behind them in Rust. |
 | `goose` | Functions written in [Goose](https://github.com/aardappel/goose) for heavy number work, called from Rust like any other method. |
 
 **Game.** `src/game.rs` is the game, `src/gfx.rs` draws, `src/input.rs` reads the
@@ -32,6 +47,12 @@ player, and `src/main.rs` ties them together. In a debug build, saving
 `src/rect.wgsl` reloads the shader while the game runs. If it has a mistake, the
 background turns red, the terminal shows the file, the line and the reason, and
 the last working version keeps drawing.
+
+**Android.** A function marked `#[uniffi::export]` in `src/lib.rs` can be called
+from Kotlin. The screens start in `MainActivity.kt`. `android\run.ps1` builds the
+app and opens it on the connected phone or emulator. Android Studio can open the
+`android` folder too. Before publishing, change the `applicationId` in
+`android/app/build.gradle.kts`.
 
 **Goose.** An `export fn` in `goose/lib.goose` becomes a Rust method on the next
 build, with nothing else to write. A failed check in Goose becomes a Rust panic
