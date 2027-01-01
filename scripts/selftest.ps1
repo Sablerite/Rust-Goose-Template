@@ -44,25 +44,13 @@ $badText = Get-ChildItem -Path $project -Recurse -File -Force |
     Select-String -Pattern $placeholders -SimpleMatch -List
 if ($badText) { Stop-Selftest ('placeholder in contents: ' + (($badText | ForEach-Object { $_.Path }) -join ', ')) }
 
-Write-Host '== a clean slate: nothing about the template, empty record folders' -ForegroundColor Cyan
+Write-Host '== a clean slate: nothing about the template' -ForegroundColor Cyan
 $traces = Get-ChildItem -Path $project -Recurse -File -Force |
     Where-Object { $_.FullName -notmatch '[\\/](target|\.git)[\\/]' } |
     Select-String -Pattern 'template', 'rgnew', 'install.ps1' -SimpleMatch -List
 if ($traces) { Stop-Selftest ('mentions of the template in: ' + (($traces | ForEach-Object { $_.Path }) -join ', ')) }
-foreach ($record in @('docs\design\.gitkeep', '.claude\handoff\HANDOFF.md')) {
-    $file = Join-Path $project $record
-    if (-not (Test-Path $file)) { Stop-Selftest "missing $record" }
-    if ((Get-Item $file).Length -ne 0) { Stop-Selftest "$record is not empty" }
-}
-$extra = @(Get-ChildItem -Path (Join-Path $project 'docs\design'), (Join-Path $project '.claude') -Recurse -File -Force |
-    Where-Object { $_.Name -notin @('.gitkeep', 'HANDOFF.md') })
-if ($extra.Count) { Stop-Selftest ('template history was copied: ' + ($extra.FullName -join ', ')) }
 
-Write-Host '== standard folders, each with a README, and git handles asset files' -ForegroundColor Cyan
-foreach ($doc in @('assets\README.md', 'config\README.md', 'data\README.md', 'platform\README.md', 'docs\CONVENTIONS.md')) {
-    $file = Join-Path $project $doc
-    if (-not (Test-Path $file) -or (Get-Item $file).Length -eq 0) { Stop-Selftest "missing or empty $doc" }
-}
+Write-Host '== git handles asset files' -ForegroundColor Cyan
 if (-not (Test-Path (Join-Path $project '.git'))) { Stop-Selftest 'the project is not a git repository' }
 foreach ($model in @('assets/models/ship.obj', 'data/fixtures/cube.obj', 'assets-src/ship.obj')) {
     git -C $project check-ignore -q $model
@@ -131,11 +119,9 @@ try {
         if (-not (Test-Path (Join-Path $project "crates\$folder"))) { Stop-Selftest "missing crates\$folder after the rename" }
     }
     $leftovers = Get-ChildItem -Path $project -Recurse -File -Force |
-        Where-Object { $_.FullName -notmatch '[\\/](target|\.git|\.claude)[\\/]|[\\/]docs[\\/]design[\\/]' } |
+        Where-Object { $_.FullName -notmatch '[\\/](target|\.git|\.claude)[\\/]' } |
         Select-String -CaseSensitive -List -Pattern '(?<![A-Za-z0-9_-])my-ap(?![a-z0-9])', '(?<![A-Za-z0-9_])my_ap(?![a-z0-9])', '(?<![A-Za-z0-9])My Ap(?![a-z0-9])'
     if ($leftovers) { Stop-Selftest ('the old name is left in: ' + (($leftovers | ForEach-Object { "$($_.Path):$($_.LineNumber)" }) -join ', ')) }
-    $guide = Get-Content -Raw (Join-Path $project 'docs\CONVENTIONS.md')
-    if (-not $guide.Contains('project named `my-app`')) { Stop-Selftest 'the rename changed my-app, a name that only starts with the old one' }
 
     Invoke-Step 'just ci (lint, Goose tests, Rust tests in debug and release, audit)' { just ci }
     Invoke-Step 'plain cargo test (threads instead of one process per test)' { cargo test --workspace -q }

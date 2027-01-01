@@ -24,9 +24,8 @@ in debug and release builds, and audits the dependencies.
 The Goose code is in `crates/rgt-app-core/goose/`, the safe Rust API over
 it in `crates/rgt-app-core/src/lib.rs`, and the program in
 `crates/rgt-app/`. The [manual](docs/MANUAL.md) shows the full layout, how
-the two languages meet, how to add a Goose function, the safety and speed
-rules, and a command reference. [The conventions guide](docs/CONVENTIONS.md)
-covers where new files go, how to name them, and how the parts connect.
+the two languages meet, how to add a Goose function, and a command
+reference.
 
 ## Requirements
 

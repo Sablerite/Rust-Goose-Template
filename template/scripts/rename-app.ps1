@@ -5,9 +5,8 @@ Renames this project everywhere: crate folders, code, settings and docs.
 .DESCRIPTION
 Finds the current name from the crates folder, then replaces it with the
 new name in its three forms (my-app, my_app, My App), whole names only,
-and renames the crate folders. Design notes (docs/design/) and the working
-notes folder keep the old name, like git history. Then it formats the code
-and checks that the project still builds.
+and renames the crate folders. Then it formats the code and checks that the
+project still builds.
 
 Nothing is changed until every check has passed, and if a file or folder
 cannot be written part-way through, everything already changed is put
@@ -89,15 +88,14 @@ if ($undo) { $undoHint = "To undo it: $undo" }
 
 # --- Work out every change before making any ---------------------------------
 
-# Left alone: build output, git, the working notes (.claude), design notes,
-# Cargo.lock (cargo rewrites it on the next build, so dependency names that
-# happen to match the project name are never touched), and the two scripts
-# that only hold example names.
+# Left alone: build output, git, editor notes (.claude), Cargo.lock (cargo
+# rewrites it on the next build, so dependency names that happen to match the
+# project name are never touched), and the two scripts that only hold example
+# names.
 function Test-Skipped([string]$FullName) {
     $relative = $FullName.Substring($root.Length + 1)
     $parts = @($relative -split '[\\/]')
     if ($parts[0] -in @('target', '.git', '.claude')) { return $true }
-    if ($parts.Count -ge 2 -and $parts[0] -eq 'docs' -and $parts[1] -eq 'design') { return $true }
     return (($parts -join '/') -in @('Cargo.lock', 'scripts/project-name.ps1', 'scripts/rename-app.ps1'))
 }
 

@@ -65,10 +65,7 @@ Every generated project has its own manual in `docs/MANUAL.md`.
   - a safety suite that pins each boundary rule;
   - memory tests;
   - Goose vs Rust benchmarks.
-- **Standard folders** for assets, settings, sample data and per-OS
-  packaging, git rules that keep asset files intact, and a conventions
-  guide (`docs/CONVENTIONS.md`) covering file naming, formats and how the
-  parts connect.
+- **Git rules** that keep images, audio, fonts and other asset files intact.
 - **Standard tooling:** pinned toolchains, rustfmt and clippy with strict
   unsafe-code lints, cargo-deny, `just` recipes for everything, and VS Code
   settings for rust-analyzer and the Goose extension.
@@ -101,4 +98,4 @@ Run it after any change to the template.
 
 The project content is in `template/`. It is a real, buildable project
 named `rgt-app`, and the generator replaces `rgt-app`, `rgt_app` and
-`Rgt App` with the new name. Design notes are in `docs/design/`.
+`Rgt App` with the new name.

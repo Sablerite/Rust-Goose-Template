@@ -73,8 +73,7 @@ the Rust code and checks that everything still builds.
   `endgame` and `GameState` alone. For a one-word name it picks the right
   form from the context: `game_core::run` becomes `space_game_core::run`,
   and `cargo run -p game` becomes `cargo run -p space-game`.
-- Design notes in `docs/design/` and the working notes keep the old name,
-  as git history does. `Cargo.lock` is rewritten by the build check.
+- `Cargo.lock` is rewritten by the build check.
 - The project folder and the GitHub repository keep their names. The
   command prints how to rename both.
 - Forms you wrote yourself in capitals (such as `MY_APP_LOG`) are not
@@ -108,14 +107,8 @@ rgt-app/
   justfile                every command
   deny.toml               dependency licence and security rules
   .cargo/config.toml      optional build settings (section 12)
-  assets/                 files the program loads while running: textures, audio, fonts, shaders, models
-  config/                 default settings that ship with the program
-  data/                   sample and test inputs, never output
-  platform/               per-OS packaging: app icons, manifests, installer files
   scripts/doctor.ps1      the tool check behind `just doctor`
   docs/MANUAL.md          this file
-  docs/CONVENTIONS.md     where files go, how to name them, and how the parts connect
-  docs/design/            dated design notes
   crates/
     rgt-app/              the Rust program
       src/main.rs
@@ -135,11 +128,6 @@ rgt-app/
 
 The program crate (`rgt-app`) never touches Goose directly. It uses the
 methods on `rgt_app_core::Goose`, the same way it would use any library.
-
-`assets/`, `config/`, `data/` and `platform/` start empty.
-[CONVENTIONS.md](CONVENTIONS.md) says what goes in each, how to name it,
-and how the program finds it at run time. Build output always stays in
-`target/`.
 
 The Goose code starts with one example per way of passing data between
 Rust and Goose (section 5 lists them). Replace them with the project's

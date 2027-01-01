@@ -146,9 +146,8 @@ if ($goose) {
 # --- A clean slate ----------------------------------------------------------
 
 # The new project is a product, not a copy of the template's development.
-# The template's own history (its design notes, handoff notes, git history)
-# is never copied: it lives outside template/, and hidden folders inside it
-# are skipped. Here the few lines of the manual that mention the template
+# The template's own history is never copied: it lives outside template/,
+# and hidden folders inside it are skipped. Here the few lines of the manual that mention the template
 # are removed, so nothing in the project says where it came from.
 $manual = Join-Path $dest 'docs\MANUAL.md'
 if (Test-Path $manual) {
@@ -157,14 +156,6 @@ if (Test-Path $manual) {
     $text = $text.Replace(' (the template installer sets this up)', '')
     [System.IO.File]::WriteAllText($manual, $text, $utf8NoBom)
 }
-
-# The standard places for the project's own records, starting empty: design
-# notes in docs/design/, and session handoff notes in .claude/handoff/.
-$designDir = Join-Path $dest 'docs\design'
-$handoffDir = Join-Path $dest '.claude\handoff'
-New-Item -ItemType Directory -Force -Path $designDir, $handoffDir | Out-Null
-[System.IO.File]::WriteAllText((Join-Path $designDir '.gitkeep'), '', $utf8NoBom)
-[System.IO.File]::WriteAllText((Join-Path $handoffDir 'HANDOFF.md'), '', $utf8NoBom)
 
 # --- Format -----------------------------------------------------------------
 
