@@ -4,11 +4,12 @@ One command creates a small, plain Rust project. Everything else is an add-on,
 put in only when the project needs it, on the first day or any day after.
 
 ```powershell
-rgnew my-app              # plain Rust
-rgnew my-game game goose  # with add-ons
-cd my-game
-cargo run
+rgnew my-app
 ```
+
+A menu shows what the project can start with. Up and Down move, Enter takes the
+highlighted one, Space ticks several, and Esc cancels. Then `cd my-app` and
+`cargo run`.
 
 ## Set up a PC
 
@@ -24,11 +25,11 @@ Run it again after moving this folder.
 
 ## Add to a project later
 
-To add something to a project that already exists, run this in its folder:
+Run `rgnew` in the project's folder, or `rgnew my-app` next to it. The same menu
+offers what the project does not have yet.
 
-```powershell
-rgnew -Add goose
-```
+Naming the add-ons skips the menu, as in `rgnew my-game game goose`, or
+`rgnew -Add goose` in the project's folder.
 
 It never overwrites existing code. If `src/main.rs` has been edited, the
 add-on's version is saved next to it to merge by hand.
@@ -65,8 +66,9 @@ Goose only when that pays off.
 
 An add-on is a folder in `addons`, and the folder's name is the add-on's name. Its
 files are copied into the project, with `rgt-app` replaced by the project's name.
-Three optional files are instructions instead:
+Four optional files are instructions instead:
 
+- `about.txt`: what the menu says about it, in one line
 - `dependencies.txt`: one `cargo add` per line
 - `Cargo.toml`: lines added to the end of the project's own
 - `after.ps1`: a script that runs in the project at the end

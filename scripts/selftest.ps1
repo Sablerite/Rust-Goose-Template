@@ -6,7 +6,7 @@ param([string]$Part)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $rgnew = Join-Path $root 'new-project.ps1'
-$parts = 'command', 'goose', 'desktop', 'game', 'android'
+$parts = 'command', 'goose', 'desktop', 'game', 'android', 'menu'
 
 if (-not $Part) {
     $shell = (Get-Process -Id $PID).Path
@@ -46,7 +46,7 @@ function New-Project {
 function Invoke-Cargo {
     cargo @args 2>&1 | ForEach-Object { "$_" } | Tee-Object -Variable lines | Out-Host
     Assert-That ($LASTEXITCODE -eq 0) "cargo $args"
-    Assert-That (-not ($lines -match '^warning' -notmatch 'unused dependency|\(manifest\)')) "no warnings from cargo $args"
+    Assert-That (-not (@($lines) -match '^warning' -notmatch 'unused dependency|\(manifest\)')) "no warnings from cargo $args"
 }
 function Wait-Until([scriptblock]$Condition) {
     foreach ($i in 1..100) { if (& $Condition) { return $true }; Start-Sleep -Milliseconds 100 }
@@ -66,7 +66,92 @@ function Test-Window([string]$Name, [scriptblock]$Body) {
     } finally { if (-not $app.HasExited) { $app.Kill() } }
 }
 
+# Runs rgnew in a console of its own, without a window, and presses keys in it.
+function Invoke-Menu([string]$Shell, [string]$Arguments, [string]$Keys, [string]$Folder = $work) {
+    $start = New-Object Diagnostics.ProcessStartInfo $Shell, "-NoProfile -ExecutionPolicy Bypass -File `"$rgnew`" $Arguments"
+    # Started through the shell, it gets a console of its own instead of this output.
+    $start.UseShellExecute = $true
+    $start.WindowStyle = 'Hidden'
+    $start.WorkingDirectory = $Folder
+    $app = [Diagnostics.Process]::Start($start)
+    try {
+        [void][Keys]::FreeConsole()
+        Assert-That (Wait-Until { [Keys]::AttachConsole($app.Id) }) "$Shell rgnew $Arguments starts"
+        foreach ($key in $Keys.Split(' ')) {
+            $code = @{ up = 38; down = 40; space = 32; enter = 13; esc = 27 }[$key]
+            if ($key -like 'see:*') {
+                $text = $key.Substring(4).Replace('_', ' ')
+                $seen = Wait-Until { [Keys]::Screen().Contains($text) }
+                if (-not $seen) { Write-Host ([Keys]::Screen()) }
+                Assert-That $seen "the screen says '$text'"
+                if ($env:SHOW_MENU) { Write-Host ([Keys]::Screen()) }
+            } elseif ($code) { [Keys]::Press($code, [char]$(if ($code -in 38, 40) { 0 } else { $code })) }
+            else { foreach ($char in $key.ToCharArray()) { [Keys]::Press(0, $char) } }
+        }
+        Assert-That ($app.WaitForExit(60000)) 'and finishes'
+        return $app.ExitCode
+    } finally {
+        [void][Keys]::FreeConsole()
+        if (-not $app.HasExited) { $app.Kill($true) }
+    }
+}
+
 switch ($Part) {
+    'menu' {
+        Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class Keys {
+    [StructLayout(LayoutKind.Explicit, CharSet = CharSet.Unicode)] struct Record {
+        [FieldOffset(0)] public short Type; [FieldOffset(4)] public int Down; [FieldOffset(8)] public short Repeat;
+        [FieldOffset(10)] public short Code; [FieldOffset(12)] public short Scan; [FieldOffset(14)] public char Char; [FieldOffset(16)] public int State;
+    }
+    [DllImport("kernel32")] public static extern bool FreeConsole();
+    [DllImport("kernel32")] public static extern bool AttachConsole(int id);
+    [DllImport("kernel32", CharSet = CharSet.Unicode)] static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr a, uint mode, uint flags, IntPtr t);
+    [DllImport("kernel32")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32", CharSet = CharSet.Unicode)] static extern bool WriteConsoleInputW(IntPtr h, Record[] r, int n, out int done);
+    [DllImport("kernel32", CharSet = CharSet.Unicode)] static extern bool ReadConsoleOutputCharacterW(IntPtr h, [Out] char[] text, int n, int at, out int done);
+    [DllImport("kernel32")] static extern bool GetConsoleScreenBufferInfo(IntPtr h, [Out] short[] info);
+    public static string Screen() {
+        IntPtr h = CreateFileW("CONOUT$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        var info = new short[11]; GetConsoleScreenBufferInfo(h, info);
+        int width = info[0], done; var all = new System.Text.StringBuilder();
+        for (int y = 0; y < 40; y++) { var line = new char[width]; if (!ReadConsoleOutputCharacterW(h, line, width, y << 16, out done)) break; all.AppendLine(new string(line, 0, done).TrimEnd('\0', ' ')); }
+        CloseHandle(h);
+        return all.ToString().TrimEnd();
+    }
+    public static void Press(int code, char c) {
+        IntPtr h = CreateFileW("CONIN$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        var r = new Record[2]; int done;
+        for (int i = 0; i < 2; i++) { r[i].Type = 1; r[i].Down = 1 - i; r[i].Repeat = 1; r[i].Code = (short)code; r[i].Char = c; }
+        bool ok = WriteConsoleInputW(h, r, 2, out done);
+        CloseHandle(h);
+        if (!ok) throw new Exception("could not press a key");
+    }
+}
+'@
+        $null | pwsh -NoProfile -File $rgnew | Out-Null
+        Assert-That ($LASTEXITCODE -eq 1) 'without a terminal it does not wait for keys'
+        $known = @(Get-ChildItem (Join-Path $root 'addons') -Directory | ForEach-Object { $_.Name })
+        $toGoose = 'down ' * ($known.IndexOf('goose') + 1)
+        foreach ($shell in 'pwsh', 'powershell') {
+            # Run in this order: the later steps use the projects made before them.
+            $code = Invoke-Menu $shell "plain-$shell" 'see:just_plain_Rust enter' | Select-Object -Last 1
+            Assert-That ($code -eq 0 -and (Test-Path "plain-$shell\Cargo.toml") -and -not (Test-Path "plain-$shell\goose")) 'Enter at once makes a plain project'
+            $code = Invoke-Menu $shell '' "see:Project_name Bad enter see:not_a_good_name one-$shell enter see:just_plain_Rust ${toGoose}see:Enter_adds:_goose enter" | Select-Object -Last 1
+            Assert-That ($code -eq 0 -and (Test-Path "one-$shell\goose\lib.goose")) 'it asks for a name, and Enter takes the highlighted add-on'
+            $code = Invoke-Menu $shell "two-$shell" "see:just_plain_Rust ${toGoose}space up space down down see:Enter_adds:_game,_goose enter" | Select-Object -Last 1
+            Assert-That ($code -eq 0 -and (Test-Path "two-$shell\goose\lib.goose") -and (Test-Path "two-$shell\src\gfx.rs")) 'Space ticks several'
+            $code = Invoke-Menu $shell "no-$shell" 'see:just_plain_Rust down space esc' | Select-Object -Last 1
+            Assert-That ($code -eq 1 -and -not (Test-Path "no-$shell")) 'Esc makes nothing'
+            $code = Invoke-Menu $shell '' 'see:Project_name enter' | Select-Object -Last 1
+            Assert-That ($code -eq 1) 'an empty name cancels'
+            $code = Invoke-Menu $shell "plain-$shell" 'see:add_to_plain- up see:Enter_adds:_goose enter' | Select-Object -Last 1
+            Assert-That ($code -eq 0 -and (Test-Path "plain-$shell\goose\lib.goose")) 'the name of an existing project adds to it'
+            $code = Invoke-Menu $shell '' 'see:already_has:_goose up see:Enter_adds:_game enter' "$work\plain-$shell" | Select-Object -Last 1
+            Assert-That ($code -eq 0 -and (Test-Path "plain-$shell\src\gfx.rs")) 'rgnew in a project folder adds to that project'
+        }
+    }
     'command' {
         New-Project my-app
         Set-Location my-app
@@ -89,12 +174,17 @@ switch ($Part) {
         Assert-That ((Get-Content Cargo.toml -Raw) -eq $before -and -not (Test-Path goose\Cargo.toml)) 'and then changes nothing'
 
         Set-Location $work
-        foreach ($bad in 'My-App', '1app', 'a b', 'goose', 'fn', 'my-app') {
+        New-Item -ItemType Directory not-rust | Out-Null
+        foreach ($bad in 'My-App2', '1app', 'a b', 'goose', 'fn', 'not-rust') {
             & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $rgnew $bad
             Assert-That ($LASTEXITCODE -eq 1) "refuses the name '$bad'"
         }
+        Assert-That (-not (Get-ChildItem not-rust -Force)) 'and leaves a folder that is not a project alone'
         powershell -NoProfile -ExecutionPolicy Bypass -File $rgnew old-shell goose
         Assert-That ($LASTEXITCODE -eq 0) 'works in Windows PowerShell'
+        $before = Get-Content old-shell\Cargo.toml -Raw
+        $text = & $rgnew old-shell goose 6>&1 | Out-String
+        Assert-That ($LASTEXITCODE -eq 0 -and $text -match 'already in this project' -and (Get-Content old-shell\Cargo.toml -Raw) -eq $before) 'an add-on is never added twice'
     }
     'goose' {
         New-Project with-goose

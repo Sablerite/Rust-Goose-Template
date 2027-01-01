@@ -1,13 +1,18 @@
 <#
 .SYNOPSIS
-Creates a Rust project, or adds an add-on to the project in this folder.
+Creates a Rust project, or adds to one that exists. A menu offers the add-ons.
+
+.EXAMPLE
+rgnew
+In a project's folder it adds to that project. Anywhere else it asks for a name first.
 
 .EXAMPLE
 rgnew my-app
+Creates my-app, or adds to it if it is already here.
+
 .EXAMPLE
 rgnew my-game game goose
-.EXAMPLE
-rgnew -Add goose
+The same without the menu. In a project's own folder: rgnew -Add goose
 #>
 param([switch]$Add, [Parameter(ValueFromRemainingArguments = $true)][string[]]$Words)
 
@@ -25,20 +30,36 @@ function Stop-WithError([string]$Message) {
 function Read-Text([string]$File) { [System.IO.File]::ReadAllText($File).Replace("`r`n", "`n") }
 function Write-Text([string]$File, [string]$Text) { [System.IO.File]::WriteAllText($File, $Text, $utf8) }
 
-# An add-on is a folder of files to copy. Two of them are instructions instead:
-# dependencies.txt (one `cargo add` per line) and Cargo.toml (added to the
-# project's). If there is an after.ps1, it runs in the project at the end.
+function Get-PackageName([string]$Project) {
+    $manifest = Join-Path $Project 'Cargo.toml'
+    if (Test-Path $manifest) { [regex]::Match((Read-Text $manifest), '(?ms)^\[package\][^\[]*?^name\s*=\s*"([^"]+)"').Groups[1].Value }
+}
+
+# A project has an add-on when it has everything in the add-on's dependencies.txt.
+function Test-Added([string]$Project, [string]$Addon) {
+    $list = Join-Path $addonsDir "$Addon\dependencies.txt"
+    if (-not (Test-Path $list)) { return $false }
+    $manifest = Read-Text (Join-Path $Project 'Cargo.toml')
+    foreach ($line in Get-Content $list) {
+        $crate = if ($line -match '--path (\S+)') { Split-Path $Matches[1] -Leaf } else { [regex]::Match($line, '(?<!\S)[a-z][^\s@]*').Value }
+        if ($manifest -notmatch "(?m)^(\[.*\.)?$([regex]::Escape($crate))(\]|\.|\s*=)") { return $false }
+    }
+    return $true
+}
+
+# An add-on is a folder of files to copy. Four of them are not copied: about.txt
+# (its line in the menu), dependencies.txt (one `cargo add` per line), Cargo.toml
+# (added to the project's) and after.ps1 (runs in the project at the end).
 function Add-Addon([string]$Project, [string]$Addon) {
     $source = Join-Path $addonsDir $Addon
     $manifest = Join-Path $Project 'Cargo.toml'
     $lock = Join-Path $Project 'Cargo.lock'
-    $name = [regex]::Match((Read-Text $manifest), '(?m)^name\s*=\s*"([^"]+)"').Groups[1].Value
-    if (-not $name) { Stop-WithError 'Cargo.toml has no package name.' }
+    $name = Get-PackageName $Project
 
     $copies = @()
     foreach ($file in Get-ChildItem $source -Recurse -File -Force) {
         $relative = $file.FullName.Substring($source.Length + 1)
-        if ($relative -in 'dependencies.txt', 'Cargo.toml', 'after.ps1') { continue }
+        if ($relative -in 'about.txt', 'dependencies.txt', 'Cargo.toml', 'after.ps1') { continue }
         $target = Join-Path $Project $relative
         if ($relative -ne '.gitignore' -and (Test-Path $target)) {
             if ($relative -ne 'src\main.rs') { Stop-WithError "$relative already exists, so $Addon was not added." }
@@ -94,36 +115,122 @@ function Add-Addon([string]$Project, [string]$Addon) {
     Write-Host "Added $Addon." -ForegroundColor Green
 }
 
+function Test-Interactive {
+    try { -not ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) -and [Console]::WindowHeight -gt 0 } catch { $false }
+}
+
+# Lets the user pick add-ons with the arrow keys.
+function Read-Addons([string]$Title, [string]$Plain, [string[]]$Offer) {
+    $rows = @()
+    if ($Plain) { $rows += @{ Name = ''; Label = 'plain'; About = $Plain } }
+    foreach ($addon in $Offer) {
+        $about = Join-Path $addonsDir "$addon\about.txt"
+        $rows += @{ Name = $addon; Label = $addon; About = $(if (Test-Path $about) { (Read-Text $about).Trim() }) }
+    }
+    $pad = ($rows | ForEach-Object { $_.Label.Length } | Measure-Object -Maximum).Maximum
+    $ticked = @()
+    $at = 0
+    Write-Host "`n$Title" -ForegroundColor Cyan
+    Write-Host "Up/Down: move   Space: tick several   Enter: go   Esc: cancel`n" -ForegroundColor DarkGray
+    $height = $rows.Count + 2
+    Write-Host ("`n" * $height) -NoNewline
+    $top = [Console]::CursorTop - $height
+    [Console]::CursorVisible = $false
+    try {
+        while ($true) {
+            # Without ticks, Enter takes the highlighted row.
+            $chosen = if ($ticked) { @($Offer | Where-Object { $_ -in $ticked }) } else { @($rows[$at].Name | Where-Object { $_ }) }
+            $width = [Math]::Max([Console]::WindowWidth - 1, 20)
+            $lines = @(foreach ($row in $rows) {
+                    $box = if (-not $row.Name) { '   ' } elseif ($row.Name -in $ticked) { '[x]' } else { '[ ]' }
+                    "$box $($row.Label.PadRight($pad))  $($row.About)"
+                }) + '' + "Enter adds: $(if ($chosen) { $chosen -join ', ' } else { 'nothing, just plain Rust' })"
+            [Console]::SetCursorPosition(0, $top)
+            for ($i = 0; $i -lt $lines.Count; $i++) {
+                $line = $(if ($i -eq $at) { '> ' } else { '  ' }) + $lines[$i]
+                $color = if ($i -eq $at) { @{ ForegroundColor = 'Green' } } else { @{} }
+                Write-Host $line.PadRight($width).Substring(0, $width) @color
+            }
+            switch ([Console]::ReadKey($true).Key) {
+                'UpArrow' { $at = ($at + $rows.Count - 1) % $rows.Count }
+                'DownArrow' { $at = ($at + 1) % $rows.Count }
+                'Spacebar' {
+                    $name = $rows[$at].Name
+                    $ticked = if (-not $name) { @() } elseif ($name -in $ticked) { @($ticked | Where-Object { $_ -ne $name }) } else { @($ticked) + $name }
+                }
+                'Enter' { return $chosen }
+                'Escape' { Stop-Cancelled }
+            }
+        }
+    } finally { [Console]::CursorVisible = $true }
+}
+
+function Stop-Cancelled {
+    Write-Host 'Cancelled. Nothing was changed.' -ForegroundColor Yellow
+    exit 1
+}
+function Get-NameProblem([string]$Name) {
+    if ($Name -cnotmatch '^[a-z][a-z0-9]*([-_][a-z0-9]+)*$') { "'$Name' is not a good name. Use lowercase letters, digits and hyphens, like my-app." }
+    elseif ($Name -eq 'goose') { "'goose' is the name of an add-on. Pick another name." }
+}
+
 $Words = @($Words | Where-Object { $_ })
+$interactive = Test-Interactive
+$project = (Get-Location).Path
 $name = $null
 $addons = $Words
-if (-not $Add) {
-    if (-not $Words) {
-        Write-Host "rgnew <name> [add-ons]    create a project`nrgnew -Add <add-ons>       add to the project in this folder`n`nadd-ons: $($known -join ', ')"
-        exit 1
-    }
+if ($Add) {
+    if (-not (Get-PackageName $project)) { Stop-WithError 'this folder is not a Rust project. Go to the project folder first.' }
+} elseif ($Words) {
     $name = $Words[0]
     $addons = @($Words | Select-Object -Skip 1)
+} elseif (-not $interactive) {
+    Write-Host "rgnew <name> [add-ons]    create a project, or add to it if it exists`nrgnew -Add <add-ons>       add to the project in this folder`n`nadd-ons: $($known -join ', ')"
+    exit 1
+} elseif (-not (Get-PackageName $project)) {
+    while (-not $name) {
+        $name = (Read-Host 'Project name (empty to cancel)').Trim()
+        if (-not $name) { Stop-Cancelled }
+        $problem = Get-NameProblem $name
+        if ($problem) { Write-Host $problem -ForegroundColor Yellow; $name = $null }
+    }
 }
 foreach ($addon in $addons) {
     if ($addon -notin $known) { Stop-WithError "there is no add-on called '$addon'. There is: $($known -join ', ')." }
 }
 
-$project = (Get-Location).Path
+$create = $false
 if ($name) {
-    if ($name -cnotmatch '^[a-z][a-z0-9]*([-_][a-z0-9]+)*$') { Stop-WithError "'$name' is not a good name. Use lowercase letters, digits and hyphens, like my-app." }
-    if ($name -eq 'goose') { Stop-WithError "'goose' is the name of an add-on. Pick another name." }
     $project = Join-Path $project $name
+    if (-not (Test-Path $project)) {
+        $problem = Get-NameProblem $name
+        if ($problem) { Stop-WithError $problem }
+        $create = $true
+    } elseif (-not (Get-PackageName $project)) {
+        Stop-WithError "'$name' is already here and is not a Rust project, so it was left alone. Pick another name."
+    }
+}
+
+$has = @(if (-not $create) { $known | Where-Object { Test-Added $project $_ } })
+if (-not $addons -and -not $interactive -and -not $create) { Stop-WithError "name what to add: $($known -join ', ')." }
+if (-not $addons -and $interactive) {
+    $offer = @($known | Where-Object { $_ -notin $has })
+    if (-not $offer) { Write-Host 'This project already has every add-on.'; exit 0 }
+    $addons = @(if ($create) { Read-Addons "What should $name start with?" 'Just Rust. You can add the others later.' $offer }
+    else { Read-Addons "What do you want to add to $(Get-PackageName $project)?$(if ($has) { " It already has: $($has -join ', ')." })" '' $offer })
+}
+foreach ($addon in $addons | Where-Object { $_ -in $has }) { Write-Host "$addon is already in this project." }
+$addons = @($addons | Where-Object { $_ -notin $has })
+
+if ($create) {
     cargo new --quiet $project
     if ($LASTEXITCODE) { exit 1 }
     $manifest = Join-Path $project 'Cargo.toml'
     Write-Text $manifest ((Read-Text $manifest).TrimEnd() + "`n`n[profile.release]`nlto = `"fat`"`ncodegen-units = 1`ntrim-paths = `"all`"`n")
     Write-Text (Join-Path $project '.gitattributes') "* text=auto eol=lf`n"
-} elseif (-not (Test-Path 'Cargo.toml')) {
-    Stop-WithError 'there is no Cargo.toml here. Run this in the project folder.'
 }
 foreach ($addon in $addons) { Add-Addon $project $addon }
-if ($name) {
+if ($create) {
     Push-Location $project
     cargo metadata --quiet --format-version 1 | Out-Null
     Pop-Location

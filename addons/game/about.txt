@@ -1,0 +1,1 @@
+A window, input, game loop and GPU drawing, to build an engine on
